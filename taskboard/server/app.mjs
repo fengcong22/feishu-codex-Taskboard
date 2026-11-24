@@ -5953,6 +5953,11 @@ export function createTaskboardServer(options = {}) {
           ...storedSnapshot,
           maxConcurrent: livePackage.maxConcurrent,
           state: livePackage.state,
+          // The edit package's card model applies from the next run on, also for tasks
+          // created before it was changed (it is how the editor switches the package's AI).
+          ...(livePackage.workflowTemplate?.id === "document_edit_zip"
+            ? { model: livePackage.model ?? null, reasoningEffort: livePackage.reasoningEffort ?? null }
+            : {}),
         }
       : livePackage;
     await assertExecutablePackageWorkflow(packageConfig);

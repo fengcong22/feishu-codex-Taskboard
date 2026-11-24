@@ -36,6 +36,10 @@ Lite 的完整协议见 [auto-cut-lite-interface-requirements.md](auto-cut-lite-
 | readiness 变量 | `AUTOCUT_LITE_READINESS_PATH` | `AUTOEDIT_READINESS_PATH` |
 
 `…` 部分参数完全相同：`--source-manifest --execution-input --job-root --drafts-root --package-zip --result-path --json`。
+
+autoedit 另外收到包卡片上的模型和推理强度：`CODEX_AUTOCUT_MODEL`、`CODEX_AUTOCUT_REASONING_EFFORT`（卡片上没填就不传）。
+剪辑包的所有 AI 调用（初稿判断、意见定位、成片复核等）都用这个模型，中转站和 key 用“本机设置 → AI 接口”。
+取的是当前卡片上的值而不是任务快照里的，改了卡片，下一次运行就生效。Lite 的运行环境不变。
 找不到自己的部署报告时报 `AUTOCUT_RUNTIME_UNAVAILABLE`，不会退回去运行 Lite。
 
 进度阶段在 Lite 的基础上多认两个：`edit`（剪辑并出片）、`feishu_write`（写入审核文档）。

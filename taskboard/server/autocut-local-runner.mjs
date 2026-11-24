@@ -41,6 +41,23 @@ export function runtimeEntryForTemplate(template) {
   }
   return RUNTIME_ENTRIES[id];
 }
+
+/**
+ * The model and reasoning effort on the package card, for the edit package: it makes its own AI
+ * calls (through the relay set in 本机设置 → AI 接口) and uses these for every one of them. Lite
+ * runs keep their environment unchanged.
+ */
+export function packageModelEnvironment(packageConfig, template) {
+  if (template?.id !== "document_edit_zip") return {};
+  const env = {};
+  if (typeof packageConfig?.model === "string" && packageConfig.model.trim()) {
+    env.CODEX_AUTOCUT_MODEL = packageConfig.model.trim();
+  }
+  if (typeof packageConfig?.reasoningEffort === "string" && packageConfig.reasoningEffort.trim()) {
+    env.CODEX_AUTOCUT_REASONING_EFFORT = packageConfig.reasoningEffort.trim();
+  }
+  return env;
+}
 const PROGRESS_STATUSES = new Set(["running", "complete", "resumed", "failed", "skipped", "retrying"]);
 const MAX_PROGRESS_LINE_LENGTH = 65_536;
 const ENVIRONMENT_ERRORS = {
@@ -262,7 +279,7 @@ export async function runLocalAutoCut({
     environment,
     entry,
   );
-  const runtimeEnv = runtimeEnvironment(environment, run);
+  const runtimeEnv = { ...runtimeEnvironment(environment, run), ...packageModelEnvironment(packageConfig, template) };
   const pathKeys = Object.keys(runtimeEnv).filter((key) => key.toLowerCase() === "path");
   const existingPath = pathKeys.map((key) => runtimeEnv[key]).filter(Boolean).join(path.delimiter);
   for (const key of pathKeys) delete runtimeEnv[key];
