@@ -168,3 +168,35 @@ test("AI provider endpoints are loopback, web-client only and never echo a key",
   const removal = await send(baseUrl, "DELETE", `${route}/${id}`, { expectedVersion: 2 }, web);
   assert.equal(removal.body?.error?.code, "AI_PROVIDER_ACTIVE", `${removal.status} ${removal.text}`);
 });
+
+test("the relay in use lists its models for the edit package without exposing the key", async (t) => {
+  const seen = [];
+  const x = await storeFixture(t, { probe: async ({ baseUrl, apiKey }) => { seen.push([baseUrl, apiKey]);
+    return { ok: true, models: ["claude-opus-5-5", "gpt-6-astra"] }; } });
+  let state = await x.store.list();
+  assert.deepEqual(await x.store.activeModels(), { ok: false, errorCode: "AI_PROVIDER_NONE_ACTIVE" });
+  state = await x.store.create({ expectedVersion: state.version, name: "主用", baseUrl: "https://new.example/v1",
+    wireApi: "responses", apiKey: "sk-new-secret-1234", model: "gpt-new" });
+  state = await x.store.activate(state.profiles[0].id, { expectedVersion: state.version });
+  const result = await x.store.activeModels();
+  assert.deepEqual(result, { ok: true, models: ["claude-opus-5-5", "gpt-6-astra"], provider: "主用" });
+  assert.deepEqual(seen, [["https://new.example/v1", "sk-new-secret-1234"]]);
+  assert.ok(!JSON.stringify(result).includes("sk-new"));
+});
+
+test("an edit package can use a saved interface other than the one in use", async (t) => {
+  const x = await storeFixture(t, { probe: async ({ apiKey }) => ({ ok: true, models: [apiKey.includes("claude") ? "claude-opus-5-5" : "gpt-6-astra"] }) });
+  let state = await x.store.list();
+  state = await x.store.create({ expectedVersion: state.version, name: "GPT", baseUrl: "https://r.example",
+    wireApi: "responses", apiKey: "sk-gpt-secret-1234", model: "gpt-6-astra" });
+  state = await x.store.create({ expectedVersion: state.version, name: "Claude", baseUrl: "https://r.example",
+    wireApi: "responses", apiKey: "sk-claude-secret-1234", model: "claude-opus-5-5" });
+  const gpt = state.profiles.find((p) => p.name === "GPT"), claude = state.profiles.find((p) => p.name === "Claude");
+  state = await x.store.activate(gpt.id, { expectedVersion: state.version });
+  const before = await x.config();
+  assert.deepEqual(await x.store.activeModels(claude.id), { ok: true, models: ["claude-opus-5-5"], provider: "Claude" });
+  assert.deepEqual(await x.store.relayForRun(claude.id),
+    { name: "Claude", baseUrl: "https://r.example", wireApi: "responses", apiKey: "sk-claude-secret-1234" });
+  assert.equal(await x.config(), before);                  // Codex's global provider is untouched
+  await assert.rejects(() => x.store.relayForRun("00000000-0000-4000-8000-000000000000"), { code: "AI_PROVIDER_NOT_FOUND" });
+});

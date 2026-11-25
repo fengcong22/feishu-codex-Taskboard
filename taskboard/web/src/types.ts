@@ -513,6 +513,8 @@ export interface AutoCutPackageDraft {
   maxConcurrent: number;
   resourceGroups: string[];
   workflowTemplate?: FeishuPackageWorkflowTemplate;
+  /** Edit packages: the saved AI interface (本机设置 → AI 接口) their runs use; null = the one in use. */
+  aiProviderId?: string | null;
 }
 
 export interface FeishuPackage extends AutoCutPackageDraft {
@@ -1285,6 +1287,9 @@ export interface AiProviderInput {
 
 export type AiProviderTestResult = { ok: true; models: string[] }
   | { ok: false; errorCode: string; status?: number; detail?: string };
+
+/** Models of the relay in use (本机设置 → AI 接口), with that relay's name. */
+export type ActiveRelayModels = AiProviderTestResult & { provider?: string };
 
 /** One VM/PMO task as the dashboard needs it: pipeline position plus why it stopped. */
 export interface VmOverviewTask {

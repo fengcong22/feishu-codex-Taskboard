@@ -13,6 +13,7 @@ import type {
   AiProviderInput,
   AiProviderSettings,
   AiProviderTestResult,
+  ActiveRelayModels,
   AutomaticExecutionSettings,
   BoardStageLabels,
   Comment,
@@ -380,6 +381,10 @@ export function activateAiProvider(id: string, expectedVersion: number): Promise
 
 export function importCurrentAiProvider(expectedVersion: number): Promise<AiProviderSettings> {
   return request<AiProviderSettings>(`${AI_PROVIDERS}/import-current`, localSettingsWrite("POST", { expectedVersion }));
+}
+
+export function getActiveRelayModels(providerId?: string | null): Promise<ActiveRelayModels> {
+  return request<ActiveRelayModels>(`${AI_PROVIDERS}/active-models${providerId ? `/${encodeURIComponent(providerId)}` : ""}`);
 }
 
 export function testAiProvider(input: { id?: string; baseUrl: string; apiKey: string }): Promise<AiProviderTestResult> {

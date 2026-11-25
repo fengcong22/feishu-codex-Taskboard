@@ -146,6 +146,14 @@ function normalizeRecord(aliasKey, raw, { now = nowIso, legacy = false, requireS
     }
     zipOutputMode = entry.zipOutputMode;
   }
+  // Edit packages: which saved AI interface (本机设置 → AI 接口) the runs use; absent = the one in use.
+  let aiProviderId = null;
+  if (entry.aiProviderId !== undefined && entry.aiProviderId !== null && entry.aiProviderId !== "") {
+    if (typeof entry.aiProviderId !== "string" || !/^[0-9a-f-]{36}$/u.test(entry.aiProviderId)) {
+      throw new PackageConfigError("PACKAGE_INVALID", `packages.${alias}.aiProviderId is invalid`, undefined, 400);
+    }
+    aiProviderId = entry.aiProviderId;
+  }
   const model = entry.model === undefined || entry.model === null || entry.model === ""
     ? null : requireText(entry.model, `packages.${alias}.model`);
   const reasoningEffort = entry.reasoningEffort === undefined
@@ -185,6 +193,7 @@ function normalizeRecord(aliasKey, raw, { now = nowIso, legacy = false, requireS
     updatedAt,
   };
   if (zipOutputMode !== undefined) record.zipOutputMode = zipOutputMode;
+  if (aiProviderId) record.aiProviderId = aiProviderId;
   if (Object.hasOwn(entry, "workflowTemplate")) record.workflowTemplate = workflowTemplate;
   return record;
 }
@@ -259,6 +268,27 @@ function validateModel(record, catalog) {
       "PACKAGE_MODEL_UNAVAILABLE",
       `Reasoning effort '${record.reasoningEffort}' is not supported by model '${record.model}'`,
     );
+  }
+}
+
+// The edit package (document_edit_zip) makes its AI calls through the relay in use, not through
+// Codex's catalog: any model the relay offers can be chosen, and these efforts are passed on.
+export const EDIT_PACKAGE_REASONING_EFFORTS = Object.freeze(["low", "medium", "high", "xhigh", "max", "ultra"]);
+
+function validateRelayModel(record, relay) {
+  if (!record.model || !record.reasoningEffort) {
+    throw new PackageConfigError(
+      "PACKAGE_ENABLE_INVALID",
+      "Auto-Cut package requires a model and reasoning effort before enabling",
+    );
+  }
+  if (!EDIT_PACKAGE_REASONING_EFFORTS.includes(record.reasoningEffort)) {
+    throw new PackageConfigError("PACKAGE_MODEL_UNAVAILABLE", `Reasoning effort '${record.reasoningEffort}' is not supported`);
+  }
+  // A relay that does not list its models is not a reason to refuse: the run checks again.
+  if (relay?.ok && Array.isArray(relay.models) && !relay.models.includes(record.model)) {
+    const where = relay.provider ? `“${relay.provider}”` : "";
+    throw new PackageConfigError("PACKAGE_MODEL_UNAVAILABLE", `当前中转站${where}没有模型 '${record.model}'`);
   }
 }
 
@@ -450,10 +480,16 @@ export function createFeishuPackageStore({
     } else if (record.zipSourceDirectory) {
       await assertDirectory(record.zipSourceDirectory, "PACKAGE_ENABLE_INVALID", "zipSourceDirectory");
     }
-    const catalog = record.workflowTemplate?.id === "vm_pmo_review_video" ? null : options.modelCatalog ?? (typeof options.getModelCatalog === "function"
-      ? await options.getModelCatalog(record.workspacePath)
-      : typeof getModelCatalog === "function" ? await getModelCatalog(record.workspacePath) : modelCatalog);
-    if (record.workflowTemplate?.id !== "vm_pmo_review_video") validateModel(record, catalog);
+    const templateId = record.workflowTemplate?.id;
+    if (templateId === "document_edit_zip") {
+      validateRelayModel(record, typeof options.getRelayModels === "function"
+        ? await options.getRelayModels(record.aiProviderId ?? null) : null);
+    } else if (templateId !== "vm_pmo_review_video") {
+      const catalog = options.modelCatalog ?? (typeof options.getModelCatalog === "function"
+        ? await options.getModelCatalog(record.workspacePath)
+        : typeof getModelCatalog === "function" ? await getModelCatalog(record.workspacePath) : modelCatalog);
+      validateModel(record, catalog);
+    }
     record.state = "enabled";
     record.revision += 1;
     record.updatedAt = now();

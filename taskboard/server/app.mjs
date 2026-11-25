@@ -3018,6 +3018,8 @@ export function createTaskboardServer(options = {}) {
   });
   const feishuPackageApi = createFeishuPackageApi({
     store: feishuPackages,
+    // the edit package calls the relay itself: its card model is checked against the relay in use
+    getRelayModels: (providerId) => aiProviders.activeModels(providerId),
     getModelCatalog: async (workspacePath) => discoverAiCatalog({
       codexExecutable: resolved.codexExecutable,
       workspacePath,
@@ -5849,6 +5851,7 @@ export function createTaskboardServer(options = {}) {
             run: prepared.autoCutRun,
             packageConfig,
             environment: codexProcessEnvironment,
+            resolveRelay: (providerId) => aiProviders.relayForRun(providerId),
             ...localAutoCutDeadlines,
             signal: localRunSignal,
             onProgress,
@@ -5956,7 +5959,8 @@ export function createTaskboardServer(options = {}) {
           // The edit package's card model applies from the next run on, also for tasks
           // created before it was changed (it is how the editor switches the package's AI).
           ...(livePackage.workflowTemplate?.id === "document_edit_zip"
-            ? { model: livePackage.model ?? null, reasoningEffort: livePackage.reasoningEffort ?? null }
+            ? { model: livePackage.model ?? null, reasoningEffort: livePackage.reasoningEffort ?? null,
+              aiProviderId: livePackage.aiProviderId ?? null }
             : {}),
         }
       : livePackage;
@@ -6456,6 +6460,10 @@ export function createTaskboardServer(options = {}) {
           }
           assertAllowedKeys(input, new Set(["expectedVersion", "name"]));
           return sendJson(response, 201, await aiProviders.importCurrent(input));
+        }
+        if (rest[0] === "active-models" && (rest.length === 1 || (rest.length === 2 && /^[0-9a-f-]{36}$/u.test(rest[1])))) {
+          if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+          return sendJson(response, 200, await aiProviders.activeModels(rest[1] ?? null));
         }
         const id = rest[0];
         if (!/^[0-9a-f-]{36}$/u.test(id) || rest.length > 2) throw new ApiError(404, "AI_PROVIDER_NOT_FOUND", "接口不存在");

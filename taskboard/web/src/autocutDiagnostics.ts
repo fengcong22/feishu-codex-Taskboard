@@ -36,6 +36,8 @@ register(["AUTOCUT_READINESS_UNAVAILABLE"], "无法读写剪辑包的预检状�
 register(["AUTOCUT_OUTPUT_UNAVAILABLE"], "无法写入本机剪辑输出目录。", ["检查学科配置和剪辑包绑定的任务、草稿、ZIP 输出目录是否存在且可写，磁盘是否已满。"]);
 register(["AUTOCUT_RUNTIME_UNAVAILABLE", "AUTOCUT_PROCESS_UNAVAILABLE"], "剪辑包运行环境或启动程序不可用。", ["在 Auto-Cut 包路由中检查工作区和包验证结果；在剪辑包工作区检查部署及 Python 运行环境。"]);
 register(["AUTOCUT_ENVIRONMENT_UNAVAILABLE", "AUTOCUT_ENVIRONMENT_TIMEOUT", "AUTOCUT_PREFLIGHT_TIMEOUT"], "执行环境检查未通过或预检超时。", ["检查运行账户的飞书 CLI 登录、网络连接及预检和输出目录权限，再查看本次日志确认具体阻塞项。"]);
+register(["AUTOCUT_AI_PROVIDER_UNAVAILABLE"], "剪辑包卡片上选的中转站已不存在或没有 key。", ["在“本机设置 → AI 接口”检查这套接口，或在 Auto-Cut 包卡片上改选中转站。"]);
+register(["ai_model_unavailable"], "剪辑包卡片上的模型不在所选中转站上。", ["在 Auto-Cut 包卡片上点“获取中转站模型”重新选模型，或改选中转站。"]);
 register(["AUTOCUT_TIMEOUT_INVALID"], "剪辑超时配置无效。", ["检查本机服务的 Auto-Cut 超时设置，应为正整数毫秒。"]);
 register(["AUTOCUT_RUN_TIMEOUT"], "本次剪辑超过了执行时限。", ["查看最后记录的阶段，检查对应服务是否无响应，以及素材大小是否需要更长处理时间。"]);
 register(["AUTOCUT_RUN_INTERRUPTED"], "本次剪辑被中断。", ["检查是否停止了任务、退出或重启了本机服务。"]);

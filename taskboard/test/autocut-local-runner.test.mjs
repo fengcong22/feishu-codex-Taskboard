@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { packageModelEnvironment, runLocalAutoCut, runtimeEntryForTemplate } from "../server/autocut-local-runner.mjs";
+import { packageModelEnvironment, packageRelayEnvironment, runLocalAutoCut, runtimeEntryForTemplate } from "../server/autocut-local-runner.mjs";
 
 // Bound Windows directory-lock cleanup without retrying runtime operations.
 const FIXTURE_CLEANUP_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
@@ -461,6 +461,18 @@ test("each document ZIP template has its own deployed runtime entry", () => {
   assert.deepEqual([edit.packageName, edit.module, edit.command, edit.readinessEnv],
     ["auto-cut-autoedit", "auto_cut_autoedit", "taskboard-run", "AUTOEDIT_READINESS_PATH"]);
   assert.throws(() => runtimeEntryForTemplate({ id: "vm_pmo_review_video", version: 1 }), { code: "AUTOCUT_RUNTIME_UNAVAILABLE" });
+});
+
+test("an edit package's chosen AI interface goes to its run only; none chosen passes nothing", async () => {
+  const edit = { id: "document_edit_zip", version: 1 };
+  const resolve = async (id) => ({ name: "Claude 接口", baseUrl: "https://relay.example", wireApi: "responses", apiKey: `key-${id}` });
+  assert.deepEqual(await packageRelayEnvironment({ aiProviderId: "p1" }, edit, resolve), {
+    CODEX_AUTOCUT_RELAY_NAME: "Claude 接口", CODEX_AUTOCUT_RELAY_BASE_URL: "https://relay.example",
+    CODEX_AUTOCUT_RELAY_WIRE_API: "responses", CODEX_AUTOCUT_RELAY_API_KEY: "key-p1" });
+  assert.deepEqual(await packageRelayEnvironment({ aiProviderId: null }, edit, resolve), {});
+  assert.deepEqual(await packageRelayEnvironment({ aiProviderId: "p1" }, { id: "document_draft_zip", version: 1 }, resolve), {});
+  await assert.rejects(() => packageRelayEnvironment({ aiProviderId: "gone" }, edit, async () => { throw new Error("missing"); }),
+    { code: "AUTOCUT_AI_PROVIDER_UNAVAILABLE" });
 });
 
 test("the edit package gets the card model and reasoning effort; Lite runs do not", () => {
