@@ -14,6 +14,17 @@ import type {
   AiProviderSettings,
   AiProviderTestResult,
   ActiveRelayModels,
+  LocalAccountCheck,
+  LocalAccountFeishuResult,
+  LocalAccountLark,
+  LocalAccountLarkBind,
+  LocalAccountLarkLogin,
+  LocalAccountLarkLoginFinish,
+  LocalAccountLarkProfiles,
+  LocalAccountQr,
+  LocalAccountsState,
+  LocalAccountVolcInput,
+  LocalAccountVolcSave,
   AutomaticExecutionSettings,
   BoardStageLabels,
   Comment,
@@ -389,6 +400,57 @@ export function getActiveRelayModels(providerId?: string | null): Promise<Active
 
 export function testAiProvider(input: { id?: string; baseUrl: string; apiKey: string }): Promise<AiProviderTestResult> {
   return request<AiProviderTestResult>(`${AI_PROVIDERS}/test`, localSettingsWrite("POST", input));
+}
+
+const LOCAL_ACCOUNTS = "/api/local/settings/accounts";
+
+export function getLocalAccounts(signal?: AbortSignal): Promise<LocalAccountsState> {
+  return request<LocalAccountsState>(LOCAL_ACCOUNTS, { signal });
+}
+
+export function saveFeishuAccount(input: { appId: string; appSecret: string }): Promise<LocalAccountFeishuResult> {
+  return request<LocalAccountFeishuResult>(`${LOCAL_ACCOUNTS}/feishu`, localSettingsWrite("PUT", input));
+}
+
+export function removeFeishuAccount(): Promise<LocalAccountsState> {
+  return request<LocalAccountsState>(`${LOCAL_ACCOUNTS}/feishu`, localSettingsWrite("DELETE", {}));
+}
+
+export function testFeishuAccount(input: { appId: string; appSecret: string }): Promise<LocalAccountCheck> {
+  return request<LocalAccountCheck>(`${LOCAL_ACCOUNTS}/feishu/test`, localSettingsWrite("POST", input));
+}
+
+export function getLarkProfiles(signal?: AbortSignal): Promise<LocalAccountLarkProfiles> {
+  return request<LocalAccountLarkProfiles>(`${LOCAL_ACCOUNTS}/lark/profiles`, { signal });
+}
+
+export function bindLarkApp(input: { existing: "profile" | "new"; profileName?: string; appId?: string;
+  appSecret?: string; brand?: string }): Promise<LocalAccountLarkBind> {
+  return request<LocalAccountLarkBind>(`${LOCAL_ACCOUNTS}/lark/bind`, localSettingsWrite("POST", input));
+}
+
+export function startLarkLogin(input: { domain?: string } = {}): Promise<LocalAccountLarkLogin> {
+  return request<LocalAccountLarkLogin>(`${LOCAL_ACCOUNTS}/lark/login`, localSettingsWrite("POST", input));
+}
+
+export function finishLarkLogin(deviceCode: string): Promise<LocalAccountLarkLoginFinish> {
+  return request<LocalAccountLarkLoginFinish>(`${LOCAL_ACCOUNTS}/lark/login`, localSettingsWrite("PUT", { deviceCode }));
+}
+
+export function logoutLark(): Promise<{ ok: boolean; status: LocalAccountLark }> {
+  return request<{ ok: boolean; status: LocalAccountLark }>(`${LOCAL_ACCOUNTS}/lark/logout`, localSettingsWrite("POST", {}));
+}
+
+export function getLarkQrCode(verificationUrl: string): Promise<LocalAccountQr> {
+  return request<LocalAccountQr>(`${LOCAL_ACCOUNTS}/lark/qrcode`, localSettingsWrite("POST", { verificationUrl }));
+}
+
+export function saveVolcAccount(input: LocalAccountVolcInput): Promise<LocalAccountVolcSave> {
+  return request<LocalAccountVolcSave>(`${LOCAL_ACCOUNTS}/volc`, localSettingsWrite("PUT", input));
+}
+
+export function testVolcAccount(input: LocalAccountVolcInput): Promise<LocalAccountCheck> {
+  return request<LocalAccountCheck>(`${LOCAL_ACCOUNTS}/volc/test`, localSettingsWrite("POST", input));
 }
 
 export async function getJiraConnection(signal?: AbortSignal): Promise<JiraConnection> {

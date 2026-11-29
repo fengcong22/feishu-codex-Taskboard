@@ -737,6 +737,9 @@ try {
     BRIDGE_CONFIG = $config
     CODEX_FEISHU_PACKAGES_PATH = $packageRegistry
     CODEX_FEISHU_BRIDGE_SECRET = $taskboardBridgeSecret
+    # The Bridge reads an app bound from Taskboard local settings in this directory and
+    # only falls back to .env.local when nothing was saved there.
+    CODEX_TASKBOARD_DATA_DIR = $taskboardData
   }
   if ($EnableFeishu) {
     $bridgeEnvironment.FEISHU_LISTENER_ENABLED = '1'

@@ -24,6 +24,8 @@ vi.mock("./api", async (importOriginal) => ({
   getAutomaticExecutionSettings: vi.fn(),
   updateAutomaticExecutionSettings: vi.fn(),
   getAiProviders: vi.fn(),
+  getLocalAccounts: vi.fn(),
+  getLarkProfiles: vi.fn(),
   listDeviceWorkspaces: vi.fn(),
   getBoardStageLabels: vi.fn(),
   getJiraConnection: vi.fn(),
@@ -287,6 +289,13 @@ describe("App project navigation", () => {
     vi.mocked(api.updateAutomaticExecutionSettings).mockResolvedValue({ enabled: true, version: 2 });
     vi.mocked(api.getAiProviders).mockResolvedValue({ available: true, version: 0, activeId: null, profiles: [],
       codex: { providerId: null, name: null, baseUrl: null, wireApi: null, model: null, managedByTaskboard: false } });
+    // The settings dialog also lists bound accounts; tests never bind one or add profiles.
+    vi.mocked(api.getLarkProfiles).mockResolvedValue({ ok: true, profiles: [], active: null });
+    vi.mocked(api.getLocalAccounts).mockResolvedValue({
+      feishu: { available: true, saved: false, appId: null, updatedAt: null, matchesLark: false },
+      lark: { available: true, loggedIn: false },
+      volc: { available: true, configured: false },
+    });
     vi.mocked(api.listDeviceWorkspaces).mockResolvedValue({});
     const labels = {
       backlog: "Backlog", todo: "Ready", queued: "Queued", in_progress: "Processing",

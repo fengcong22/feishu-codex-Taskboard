@@ -79,6 +79,7 @@ import { createVmPmoRuntime } from "./vm-pmo-runtime.mjs";
 import { createVmPmoAiIntentRunner, validVmPmoAiModel } from "./vm-pmo-ai-intent.mjs";
 import { createVmPmoQaReviewRunner } from "./vm-pmo-qa-review.mjs";
 import { createAiProviderStore } from "./ai-provider-store.mjs";
+import { createLocalAccountStore } from "./local-account-store.mjs";
 import {validateVmPmoManualRevision} from "./vm-pmo-manual-revision.mjs";
 import { describeBlockedFeishuTask } from "./blocked-notification.mjs";
 import { createFeishuVmMp4Adapter } from "./vm-mp4-feishu-adapter.mjs";
@@ -2857,6 +2858,11 @@ export function createTaskboardServer(options = {}) {
   const database = new TaskboardDatabase(resolved.databasePath);
   const aiProviders = options.aiProviderStore ?? createAiProviderStore({ dataDirectory: resolved.dataDirectory,
     codexHome: resolved.codexHome });
+  // Accounts bound from "账号接入": the Feishu app (DPAPI, read by the Bridge), this computer's
+  // lark-cli login, and the Volcengine ASR keys the edit packages read from their runtime .env.
+  const localAccounts = options.localAccountStore ?? createLocalAccountStore({
+    dataDirectory: resolved.dataDirectory, environment: serviceEnvironment,
+    larkCliPath: options.larkCliPath });
   let vmAiIntentRefresh = null;
   let vmDownloads;
   let vmDownloadsClosing = false;
@@ -6489,6 +6495,93 @@ export function createTaskboardServer(options = {}) {
           return sendJson(response, 200, await aiProviders.remove(id, input));
         }
         return methodNotAllowed(response, ["PUT", "DELETE"]);
+      }
+      if (pathname === "/api/local/settings/accounts" || pathname.startsWith("/api/local/settings/accounts/")) {
+        assertLocalSettingsRequest();
+        const rest = pathname.slice("/api/local/settings/accounts".length).split("/").filter(Boolean);
+        const FEISHU_KEYS = new Set(["appId", "appSecret"]);
+        if (rest.length === 0) {
+          if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+          return sendJson(response, 200, await localAccounts.list());
+        }
+        const [section, action] = rest;
+        if (rest.length > 2) throw new ApiError(404, "ACCOUNT_ROUTE_NOT_FOUND", "账号接入操作不存在");
+        const readAccountJson = async (allowed) => {
+          const input = await readLocalSettingsJson();
+          assertAllowedKeys(input, allowed);
+          return input;
+        };
+        if (section === "feishu") {
+          if (!action) {
+            if (request.method === "PUT") {
+              const result = await localAccounts.saveFeishuApp(await readAccountJson(FEISHU_KEYS));
+              if (result.ok) events.emit("local-accounts.updated", {});
+              return sendJson(response, result.ok ? 200 : 400, result);
+            }
+            if (request.method === "DELETE") {
+              await readAccountJson(new Set());
+              const state = await localAccounts.removeFeishuApp();
+              events.emit("local-accounts.updated", {});
+              return sendJson(response, 200, state);
+            }
+            return methodNotAllowed(response, ["PUT", "DELETE"]);
+          }
+          if (action === "test" && request.method === "POST") {
+            return sendJson(response, 200, await localAccounts.testFeishuApp(await readAccountJson(FEISHU_KEYS)));
+          }
+          throw new ApiError(404, "ACCOUNT_ROUTE_NOT_FOUND", "账号接入操作不存在");
+        }
+        if (section === "lark") {
+          if (!action && request.method === "GET") return sendJson(response, 200, await localAccounts.larkStatus());
+          if (action === "profiles" && request.method === "GET") {
+            return sendJson(response, 200, await localAccounts.larkProfiles());
+          }
+          if (action === "bind" && request.method === "POST") {
+            const input = await readAccountJson(new Set(["existing", "profileName", "appId", "appSecret", "brand"]));
+            if (input.existing !== "profile" && input.existing !== "new") {
+              throw new ApiError(400, "LARK_APP_INVALID", "existing 只能是 profile 或 new");
+            }
+            const result = await localAccounts.larkBindApp(input);
+            if (result.ok) events.emit("local-accounts.updated", {});
+            return sendJson(response, result.ok ? 200 : 409, result);
+          }
+          if (action === "login" && request.method === "POST") {
+            const input = await readAccountJson(new Set(["domain"]));
+            const result = await localAccounts.larkLoginStart(input);
+            return sendJson(response, result.ok ? 200 : 503, result);
+          }
+          if (action === "login" && request.method === "PUT") {
+            const input = await readAccountJson(new Set(["deviceCode"]));
+            const result = await localAccounts.larkLoginFinish(input);
+            if (result.ok) events.emit("local-accounts.updated", {});
+            return sendJson(response, result.ok ? 200 : 409, result);
+          }
+          if (action === "logout" && request.method === "POST") {
+            await readAccountJson(new Set());
+            const result = await localAccounts.larkLogout();
+            events.emit("local-accounts.updated", {});
+            return sendJson(response, 200, result);
+          }
+          if (action === "qrcode" && request.method === "POST") {
+            const input = await readAccountJson(new Set(["verificationUrl"]));
+            const result = await localAccounts.larkQrCode(input);
+            return sendJson(response, result.ok ? 200 : 503, result);
+          }
+          throw new ApiError(404, "ACCOUNT_ROUTE_NOT_FOUND", "账号接入操作不存在");
+        }
+        if (section === "volc") {
+          if (!action && request.method === "GET") return sendJson(response, 200, await localAccounts.volcState());
+          if (action === "test" && request.method === "POST") {
+            return sendJson(response, 200,
+              await localAccounts.testVolc(await readAccountJson(new Set(["mode", "appId", "accessToken", "apiKey", "resourceId"]))));
+          }
+          if (!action && request.method === "PUT") {
+            const result = await localAccounts.saveVolc(await readAccountJson(new Set(["mode", "appId", "accessToken", "apiKey", "resourceId"])));
+            return sendJson(response, result.ok ? 200 : 400, result);
+          }
+          throw new ApiError(404, "ACCOUNT_ROUTE_NOT_FOUND", "账号接入操作不存在");
+        }
+        throw new ApiError(404, "ACCOUNT_ROUTE_NOT_FOUND", "账号接入操作不存在");
       }
       if (pathname === "/api/local/feishu/bridge/delivery-issues") {
         assertLocalSettingsRequest();

@@ -1291,6 +1291,77 @@ export type AiProviderTestResult = { ok: true; models: string[] }
 /** Models of the relay in use (本机设置 → AI 接口), with that relay's name. */
 export type ActiveRelayModels = AiProviderTestResult & { provider?: string };
 
+/** Accounts bound from 本机设置 → 账号接入. Secrets are never sent back. */
+export interface LocalAccountFeishu {
+  available: boolean;
+  saved: boolean;
+  appId: string | null;
+  updatedAt: string | null;
+  /** The app the Bridge will use is also the one lark-cli is logged in with. */
+  matchesLark: boolean;
+}
+
+export interface LocalAccountLark {
+  available: boolean;
+  loggedIn: boolean;
+  errorCode?: string;
+  appId?: string | null;
+  brand?: string | null;
+  identity?: string | null;
+  userName?: string | null;
+  openId?: string | null;
+}
+
+export interface LocalAccountVolc {
+  available: boolean;
+  configured: boolean;
+  appId?: string | null;
+  resourceId?: string | null;
+  mode?: "api_key" | "app_id_token" | null;
+  accessTokenHint?: string | null;
+  apiKeyHint?: string | null;
+  /** The runtime .env this page writes. */
+  path?: string;
+}
+
+export interface LocalAccountsState {
+  feishu: LocalAccountFeishu;
+  lark: LocalAccountLark;
+  volc: LocalAccountVolc;
+}
+
+export interface LocalAccountCheck {
+  ok: boolean;
+  errorCode?: string;
+  status?: number;
+}
+
+export type LocalAccountFeishuResult = LocalAccountCheck & { state?: LocalAccountsState; savedAt?: string };
+export type LocalAccountLarkStatus = LocalAccountLark;
+export type LocalAccountLarkLogin = { ok: true; deviceCode: string; verificationUrl: string; expiresInSeconds: number }
+  | { ok: false; errorCode: string };
+export type LocalAccountLarkLoginFinish = { ok: boolean; errorCode?: string; status: LocalAccountLark };
+export type LocalAccountLarkBind = { ok: boolean; errorCode?: string; status?: LocalAccountLark };
+/** App profiles lark-cli already has on this computer. */
+export interface LocalAccountLarkProfile {
+  name: string;
+  appId: string;
+  brand: string | null;
+  active: boolean;
+  userName: string | null;
+}
+export type LocalAccountLarkProfiles = { ok: true; profiles: LocalAccountLarkProfile[]; active: string | null }
+  | { ok: false; errorCode: string };
+export type LocalAccountQr = { ok: true; ascii: string } | { ok: false; errorCode: string };
+export type LocalAccountVolcSave = LocalAccountCheck & { state?: LocalAccountVolc };
+export interface LocalAccountVolcInput {
+  mode: "app_id_token" | "api_key";
+  appId?: string;
+  accessToken?: string;
+  apiKey?: string;
+  resourceId?: string;
+}
+
 /** One VM/PMO task as the dashboard needs it: pipeline position plus why it stopped. */
 export interface VmOverviewTask {
   taskId: string;
