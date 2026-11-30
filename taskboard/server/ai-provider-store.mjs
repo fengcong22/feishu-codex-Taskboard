@@ -336,6 +336,34 @@ export function createAiProviderStore({ dataDirectory, codexHome, protection = c
     await saveMeta(meta);
     return list();
   });
+  /** The saved interface `id`, or the one in use when `id` is null. */
+  async function profileFor(id) {
+    const meta = await loadMeta();
+    if (id) {
+      const profile = meta.profiles.find((candidate) => candidate.id === id);
+      if (!profile) throw new ApiError(404, "AI_PROVIDER_NOT_FOUND", "接口不存在");
+      return profile;
+    }
+    return meta.profiles.find((profile) => profile.id === meta.activeId) ?? null;
+  }
+  /** Model ids an interface's relay lists (`id`, or the one in use), for the edit package's card
+   * and its enable check; never the key. */
+  async function activeModels(id = null) {
+    const profile = await profileFor(id);
+    if (!profile) return { ok: false, errorCode: "AI_PROVIDER_NONE_ACTIVE" };
+    const apiKey = (await loadKeys())[profile.id];
+    if (!apiKey) return { ok: false, errorCode: "AI_PROVIDER_KEY_MISSING", provider: profile.name };
+    return { ...(await probe({ baseUrl: profile.baseUrl, apiKey })), provider: profile.name };
+  }
+  /** Address and key of the interface an edit package chose, handed to its run only (never returned
+   * over HTTP, never logged). */
+  async function relayForRun(id) {
+    const profile = await profileFor(id);
+    if (!profile) throw new ApiError(404, "AI_PROVIDER_NOT_FOUND", "接口不存在");
+    const apiKey = (await loadKeys())[profile.id];
+    if (!apiKey) throw new ApiError(409, "AI_PROVIDER_KEY_MISSING", "这套接口没有保存 key");
+    return { name: profile.name, baseUrl: profile.baseUrl, wireApi: profile.wireApi, apiKey };
+  }
   /** Tests a saved profile (`id`) or unsaved values; a blank key on a saved profile uses the stored one. */
   async function test(input) {
     const baseUrl = cleanBaseUrl(input.baseUrl);
@@ -344,5 +372,6 @@ export function createAiProviderStore({ dataDirectory, codexHome, protection = c
     if (!KEY.test(apiKey)) throw invalid("请先填写 API key");
     return probe({ baseUrl, apiKey });
   }
-  return Object.freeze({ list, create, update, remove, activate, importCurrent, test, activeVmModel, configFile });
+  return Object.freeze({ list, create, update, remove, activate, importCurrent, test, activeModels, relayForRun, activeVmModel,
+    configFile });
 }

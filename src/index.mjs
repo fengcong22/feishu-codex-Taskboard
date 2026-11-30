@@ -20,12 +20,26 @@ import { createFeishuRecordWriter } from "./feishu-record-writer.mjs";
 import { createFeishuApiContext } from "./feishu-api.mjs";
 import { createWorkflowConfigStore } from "./workflow-config-store.mjs";
 import { createWorkflowRuntime } from "./workflow-runtime.mjs";
+import { createWindowsDpapi } from "../taskboard/shared/dpapi.mjs";
+import { LOCAL_CREDENTIALS_ENTROPY, readSavedFeishuCredentials } from "../taskboard/shared/feishu-credentials.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 try {
   process.loadEnvFile(process.env.BRIDGE_ENV_FILE ?? path.join(root, ".env.local"));
 } catch (error) {
   if (error?.code !== "ENOENT") throw error;
+}
+// An app bound from Taskboard's "账号接入" page replaces `.env.local` here, so an operator
+// never has to keep a plaintext secret in the checkout. The Taskboard data directory is where
+// the launcher keeps its own copy, and CODEX_TASKBOARD_DATA_DIR names it for both processes.
+const savedFeishuApp = await readSavedFeishuCredentials({
+  dataDirectory: process.env.CODEX_TASKBOARD_DATA_DIR
+    ?? path.join(root, ".runtime", "taskboard"),
+  protection: createWindowsDpapi(LOCAL_CREDENTIALS_ENTROPY),
+});
+if (savedFeishuApp) {
+  process.env.FEISHU_APP_ID = savedFeishuApp.appId;
+  process.env.FEISHU_APP_SECRET = savedFeishuApp.appSecret;
 }
 const configFile = process.env.BRIDGE_CONFIG ?? path.join(root, "config", "bridge.local.json");
 const config = await loadConfig(configFile);

@@ -36,6 +36,19 @@ Lite 的完整协议见 [auto-cut-lite-interface-requirements.md](auto-cut-lite-
 | readiness 变量 | `AUTOCUT_LITE_READINESS_PATH` | `AUTOEDIT_READINESS_PATH` |
 
 `…` 部分参数完全相同：`--source-manifest --execution-input --job-root --drafts-root --package-zip --result-path --json`。
+
+autoedit 另外收到包卡片上的模型和推理强度：`CODEX_AUTOCUT_MODEL`、`CODEX_AUTOCUT_REASONING_EFFORT`（卡片上没填就不传）。
+剪辑包的所有 AI 调用（初稿判断、意见定位、成片复核等）都用这个模型，中转站和 key 用“本机设置 → AI 接口”。
+取的是当前卡片上的值而不是任务快照里的，改了卡片，下一次运行就生效。Lite 的运行环境不变。
+
+autoedit 卡片的“模型”是输入框：“获取中转站模型”列出当前中转站（本机设置 → AI 接口）的模型（`GET /api/local/settings/ai-providers/active-models`，
+不返回 key），也可以手动输入，不限于 Codex 模型目录；推理强度可选 low、medium、high、xhigh、max、ultra。启用时按当前中转站的模型列表核对
+（中转站不提供列表时不拦），剪辑包每次运行前再核对一次。Lite 和切片包的卡片和启用校验不变。
+
+autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保存的接口里选（包记录 `aiProviderId`），默认“跟随本机设置”。
+选了的话，运行时把这套接口的地址、接口类型和 key 作为 `CODEX_AUTOCUT_RELAY_NAME`、`CODEX_AUTOCUT_RELAY_BASE_URL`、
+`CODEX_AUTOCUT_RELAY_WIRE_API`、`CODEX_AUTOCUT_RELAY_API_KEY` 只传给这次运行，不改 Codex 的全局配置；接口已删除或没有 key
+时报 `AUTOCUT_AI_PROVIDER_UNAVAILABLE`。模型列表（`GET …/ai-providers/active-models/<id>`）和启用核对都按所选接口。
 找不到自己的部署报告时报 `AUTOCUT_RUNTIME_UNAVAILABLE`，不会退回去运行 Lite。
 
 进度阶段在 Lite 的基础上多认两个：`edit`（剪辑并出片）、`feishu_write`（写入审核文档）。

@@ -248,6 +248,10 @@ test("ephemeral secret startup restarts both owned services before creating one 
   assert.doesNotMatch(source, /bridge\.secret/);
   assert.match(source, /CODEX_FEISHU_BRIDGE_SECRET\s*=\s*\$taskboardBridgeSecret/);
   assert.match(source, /\$bridgeEnvironment[\s\S]*CODEX_FEISHU_BRIDGE_SECRET\s*=\s*\$taskboardBridgeSecret/);
+  // Both processes resolve the same data directory, so the Bridge reads the app an operator
+  // bound from 本机设置 → 账号接入 instead of only .env.local.
+  assert.match(source, /CODEX_TASKBOARD_DATA_DIR\s*=\s*\$taskboardData/);
+  assert.match(source, /\$bridgeEnvironment[\s\S]*CODEX_TASKBOARD_DATA_DIR\s*=\s*\$taskboardData/);
   assert.doesNotMatch(source, /\$env:CODEX_FEISHU_BRIDGE_SECRET\s*=\s*\$taskboardBridgeSecret/);
   assert.doesNotMatch(source, /(?:Set-Content|WriteAllText|Write-Host|Write-Output)[^\r\n]*\$taskboardBridgeSecret/);
 

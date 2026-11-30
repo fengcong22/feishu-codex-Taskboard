@@ -473,3 +473,61 @@ test("enabled-package operations share the mutation queue across stores on one r
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("an edit package's model is checked against the relay in use, not Codex's catalog", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "taskboard-edit-model-"));
+  const workspace = path.join(directory, "workspace");
+  await mkdir(workspace);
+  await writeFile(path.join(workspace, "PACKAGE-MANIFEST.json"), JSON.stringify({
+    embedded_runtime: { version: "0.1.0" },
+    interface: { workflowTemplate: { id: "document_edit_zip", version: 1 }, artifactKind: "edit_zip",
+      zipOutput: { relativeDirectory: "output" } },
+  }));
+  try {
+    // A Codex catalog without the model: only the relay's list counts for the edit package.
+    const store = createFeishuPackageStore({ packages: {}, modelCatalog: { models: [] } });
+    const draft = await store.saveDraft({
+      alias: "Auto-cut-edit",
+      name: "Edit",
+      projectId: "auto-cut-edit",
+      workspacePath: workspace,
+      model: "claude-opus-5-5",
+      reasoningEffort: "high",
+      prompt: "fixture",
+    });
+    await assert.rejects(
+      () => store.enable(draft.alias, draft.revision, {
+        getRelayModels: async () => ({ ok: true, models: ["gpt-6-astra"], provider: "主用" }),
+      }),
+      (error) => error.code === "PACKAGE_MODEL_UNAVAILABLE" && error.message.includes("主用") && error.message.includes("claude-opus-5-5"),
+    );
+    const enabled = await store.enable(draft.alias, draft.revision, {
+      getRelayModels: async () => ({ ok: true, models: ["gpt-6-astra", "claude-opus-5-5"], provider: "主用" }),
+    });
+    assert.equal(enabled.state, "enabled");
+    // a relay that does not list its models does not stop enabling (the run checks again)
+    const other = await store.saveDraft({
+      alias: "Auto-cut-edit-2", name: "Edit 2", projectId: "auto-cut-edit-2", workspacePath: workspace,
+      model: "any-model", reasoningEffort: "ultra", prompt: "fixture",
+    });
+    assert.equal((await store.enable(other.alias, other.revision, {
+      getRelayModels: async () => ({ ok: false, errorCode: "AI_PROVIDER_MODELS_UNAVAILABLE" }),
+    })).state, "enabled");
+    // a package that chose its own interface is checked against that interface's models
+    const chosen = "11111111-1111-4111-8111-111111111111";
+    const third = await store.saveDraft({
+      alias: "Auto-cut-edit-3", name: "Edit 3", projectId: "auto-cut-edit-3", workspacePath: workspace,
+      model: "claude-opus-5-5", reasoningEffort: "high", prompt: "fixture", aiProviderId: chosen,
+    });
+    assert.equal(third.aiProviderId, chosen);
+    const asked = [];
+    await store.enable(third.alias, third.revision, {
+      getRelayModels: async (id) => { asked.push(id); return { ok: true, models: ["claude-opus-5-5"], provider: "Claude" }; },
+    });
+    assert.deepEqual(asked, [chosen]);
+    await assert.rejects(() => store.saveDraft({ alias: "Auto-cut-edit-4", name: "Edit 4", projectId: "auto-cut-edit-4",
+      workspacePath: workspace, prompt: "fixture", aiProviderId: "not-an-id" }), { code: "PACKAGE_INVALID" });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

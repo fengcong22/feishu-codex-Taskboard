@@ -451,3 +451,52 @@ for (const [label, packageOptions] of [
     }
   });
 }
+
+test("the first output keeps the plain name; the second and later end in _v2, _v3", async () => {
+  for (const [before, expected] of [[0, "课程001_初稿"], [1, "课程001_初稿_v2"], [2, "课程001_初稿_v3"], [9, "课程001_初稿_v10"]]) {
+    const fixtureData = await fixture();
+    try {
+      const result = await prepareFeishuRunInputs(input(fixtureData, { outputsBefore: before }));
+      assert.deepEqual(
+        JSON.parse(await readFile(result.executionInputPath, "utf8")),
+        { schema_version: 1, artifact_name: expected },
+      );
+      assert.equal(path.basename(result.packageZipPath), `${expected}.zip`);
+    } finally {
+      await rm(fixtureData.dataDirectory, { recursive: true, force: true });
+      await rm(fixtureData.packageRoot, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a long course name is cut to make room for the version, never the version itself", async () => {
+  const fixtureData = await fixture();
+  try {
+    const result = await prepareFeishuRunInputs(input(fixtureData, {
+      outputsBefore: 1,
+      controlledContext: {
+        documentLinks: ["https://guanghe.feishu.cn/docx/opaque"],
+        namingDisplayValue: "长".repeat(300),
+        namingValueUnique: true,
+      },
+    }));
+    const name = JSON.parse(await readFile(result.executionInputPath, "utf8")).artifact_name;
+    assert.ok(name.endsWith("_v2"), `the tag survived: ${name.slice(-8)}`);
+    assert.ok([...name].length <= 180);
+  } finally {
+    await rm(fixtureData.dataDirectory, { recursive: true, force: true });
+    await rm(fixtureData.packageRoot, { recursive: true, force: true });
+  }
+});
+
+test("a negative or fractional count of earlier outputs is refused", async () => {
+  for (const bad of [-1, 1.5, "1", Number.NaN]) {
+    const fixtureData = await fixture();
+    try {
+      await assert.rejects(prepareFeishuRunInputs(input(fixtureData, { outputsBefore: bad })), { code: "AUTOCUT_RUN_INPUT_INVALID" });
+    } finally {
+      await rm(fixtureData.dataDirectory, { recursive: true, force: true });
+      await rm(fixtureData.packageRoot, { recursive: true, force: true });
+    }
+  }
+});

@@ -201,7 +201,7 @@ if (args[0] === "debug") {
           state: "enabled",
           revision: 1,
           maxConcurrent: 1,
-          ...(editPackage ? { workflowTemplate: EDIT_TEMPLATE } : {}),
+          ...(editPackage ? { workflowTemplate: EDIT_TEMPLATE, model: "card-model", reasoningEffort: "ultra" } : {}),
         },
       },
     },
@@ -2796,7 +2796,8 @@ test("a document_edit_zip package runs locally and its edit bundle ZIP is verifi
     allowAutomaticExecution: true,
     editPackage: true,
     autoCutRunner: async ({ run, packageConfig }) => {
-      invocations.push({ runId: run.runId, template: packageConfig.workflowTemplate });
+      invocations.push({ runId: run.runId, template: packageConfig.workflowTemplate,
+        model: packageConfig.model, reasoningEffort: packageConfig.reasoningEffort });
       await writePassingRunResult(run, { edit: true });
       return { exitCode: 0 };
     },
@@ -2807,7 +2808,8 @@ test("a document_edit_zip package runs locally and its edit bundle ZIP is verifi
     assert.equal(created.response.status, 201, JSON.stringify(created.body));
     const task = await waitForTaskStatus(fixture.app, created.body.task.id, "done", 30_000);
     const [run] = fixture.app.database.listFeishuAutoCutRuns(task.id);
-    assert.deepEqual(invocations, [{ runId: run.runId, template: EDIT_TEMPLATE }]);
+    // the package card's model and effort reach the run (the runner passes them to the package)
+    assert.deepEqual(invocations, [{ runId: run.runId, template: EDIT_TEMPLATE, model: "card-model", reasoningEffort: "ultra" }]);
     const artifact = fixture.app.database.getTaskArtifactForRun(task.id, run.runId);
     assert.equal(artifact.validationStatus, "verified");
     assert.equal(artifact.draftRoot, run.artifactName);

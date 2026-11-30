@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   ApiError,
   discoverFeishuPackageModels,
+  getActiveRelayModels,
+  getAiProviders,
   disableFeishuPackage,
   enableFeishuPackage,
   inspectFeishuPackageWorkspace,
@@ -20,6 +22,8 @@ import { FeishuWorkflowPanel } from "./FeishuWorkflowPanel";
 vi.mock("../api", async (importOriginal) => ({
   ApiError: (await importOriginal<typeof import("../api")>()).ApiError,
   discoverFeishuPackageModels: vi.fn(async () => ({ models: [] })),
+  getActiveRelayModels: vi.fn(),
+  getAiProviders: vi.fn(async () => ({ available: true, version: 1, activeId: null, profiles: [], codex: {} })),
   disableFeishuPackage: vi.fn(),
   enableFeishuPackage: vi.fn(),
   inspectFeishuPackageWorkspace: vi.fn(),
@@ -847,4 +851,33 @@ it("edits resource groups on the Auto-Cut package", async () => {
     resourceGroups: ["剪映主机", "音频工作站"],
     expectedRevision: 3,
   }));
+});
+
+it("an edit package picks any model of the relay in use, or a typed one", async () => {
+  vi.mocked(listFeishuPackages).mockResolvedValue([{ ...historicalPackage, alias: "Auto-cut-autoedit", name: "Autoedit",
+    model: "gpt-6-astra", reasoningEffort: "ultra", workflowTemplate: { id: "document_edit_zip", version: 1 } }]);
+  vi.mocked(getActiveRelayModels).mockResolvedValue({ ok: true, models: ["claude-opus-5-5", "gpt-6-astra"], provider: "主用" });
+  const claudeId = "11111111-1111-4111-8111-111111111111";
+  vi.mocked(getAiProviders).mockResolvedValue({ available: true, version: 3, activeId: "22222222-2222-4222-8222-222222222222",
+    profiles: [{ id: claudeId, name: "Claude 接口" }, { id: "22222222-2222-4222-8222-222222222222", name: "主用" }],
+    codex: {} } as never);
+  const { container } = render(<FeishuPackageManager />);
+  const relay = await screen.findByRole("combobox", { name: "中转站" }) as HTMLSelectElement;
+  await waitFor(() => expect([...relay.options].map((o) => o.textContent)).toEqual(["跟随本机设置（当前：主用）", "Claude 接口", "主用"]));
+  fireEvent.change(relay, { target: { value: claudeId } });
+  const model = await screen.findByRole("combobox", { name: "模型" }) as HTMLInputElement;
+  expect(model.value).toBe("gpt-6-astra");
+  expect(screen.queryByRole("combobox", { name: "GPT 模型" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "发现模型" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "获取中转站模型" }));
+  await waitFor(() => expect(container.textContent).toContain("中转站“主用”有 2 个模型"));
+  expect(getActiveRelayModels).toHaveBeenCalledWith(claudeId);
+  expect([...container.querySelectorAll("#edit-package-relay-models option")].map((o) => (o as HTMLOptionElement).value))
+    .toEqual(["claude-opus-5-5", "gpt-6-astra"]);
+  expect(discoverFeishuPackageModels).not.toHaveBeenCalled();
+  fireEvent.change(model, { target: { value: "claude-opus-5-5" } });
+  expect(model.value).toBe("claude-opus-5-5");
+  const effort = screen.getByRole("combobox", { name: "推理强度" }) as HTMLSelectElement;
+  expect([...effort.options].map((o) => o.value)).toEqual(["", "low", "medium", "high", "xhigh", "max", "ultra"]);
+  expect(effort.value).toBe("ultra");
 });

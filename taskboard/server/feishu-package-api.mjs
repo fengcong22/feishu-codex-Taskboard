@@ -10,7 +10,7 @@ const PACKAGE_ROOT = "/api/local/autocut/packages";
 const PACKAGE_FIELDS = new Set([
   "alias", "name", "projectName", "projectId", "workspacePath", "model", "reasoningEffort",
   "prompt", "zipSourceDirectory", "zipOutputMode", "maxConcurrent", "resourceGroups",
-  "workflowTemplate",
+  "workflowTemplate", "aiProviderId",
 ]);
 const PACKAGE_MUTATION_FIELDS = new Set([
   ...PACKAGE_FIELDS, "revision", "expectedRevision",
@@ -92,7 +92,7 @@ function packagePatch(body, { allowRevision = false } = {}) {
   return patch;
 }
 
-export function createFeishuPackageApi({ store, getModelCatalog = null } = {}) {
+export function createFeishuPackageApi({ store, getModelCatalog = null, getRelayModels = null } = {}) {
   if (!store) throw new TypeError("createFeishuPackageApi requires a package store");
   return {
     async handle({ method, pathname, body }) {
@@ -186,6 +186,14 @@ export function createFeishuPackageApi({ store, getModelCatalog = null } = {}) {
           const record = action === "enable"
             ? await store.enable(alias, expectedRevision, {
               getModelCatalog: (workspacePath) => discoverCatalog(getModelCatalog, workspacePath),
+              getRelayModels: async (providerId) => {
+                if (typeof getRelayModels !== "function") return null;
+                try { return await getRelayModels(providerId); } catch (error) {
+                  // a chosen interface that no longer exists is a configuration error, not "unknown"
+                  if (error?.code === "AI_PROVIDER_NOT_FOUND") throw new ApiError(409, "PACKAGE_AI_PROVIDER_MISSING", "所选的中转站已不在“本机设置 → AI 接口”里");
+                  return null;
+                }
+              },
             })
             : await store.disable(alias, expectedRevision);
           return { status: 200, body: { package: record } };

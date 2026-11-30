@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   discoverFeishuPackageModels,
+  getActiveRelayModels,
+  getAiProviders,
   disableFeishuPackage,
   enableFeishuPackage,
   inspectFeishuPackageWorkspace,
@@ -63,6 +65,7 @@ const DRAFT_FIELDS: Array<keyof AutoCutPackageDraft> = [
   "maxConcurrent",
   "resourceGroups",
   "workflowTemplate",
+  "aiProviderId",
 ];
 
 const STATE_LABELS: Record<FeishuPackageState, string> = {
@@ -85,6 +88,7 @@ function asForm(value: FeishuPackage): PackageForm {
     maxConcurrent: value.maxConcurrent,
     resourceGroups: value.resourceGroups ?? [],
     ...(value.workflowTemplate ? { workflowTemplate: { ...value.workflowTemplate } } : {}),
+    aiProviderId: value.aiProviderId ?? null,
     state: value.state,
     revision: value.revision,
     updatedAt: value.updatedAt,
@@ -105,6 +109,7 @@ function asDraft(value: PackageForm): AutoCutPackageDraft {
     maxConcurrent: value.maxConcurrent,
     resourceGroups: value.resourceGroups,
     ...(value.workflowTemplate ? { workflowTemplate: { ...value.workflowTemplate } } : {}),
+    ...(value.workflowTemplate?.id === "document_edit_zip" ? { aiProviderId: value.aiProviderId ?? null } : {}),
   };
 }
 
@@ -115,6 +120,7 @@ function resourceGroupsFrom(value: string): string[] {
 function draftChanged(form: PackageForm, saved: AutoCutPackageDraft): boolean {
   return DRAFT_FIELDS.some((field) => field === "resourceGroups" || field === "workflowTemplate"
     ? JSON.stringify(form[field] ?? (field === "resourceGroups" ? [] : null)) !== JSON.stringify(saved[field] ?? (field === "resourceGroups" ? [] : null))
+    : field === "aiProviderId" ? (form.aiProviderId ?? null) !== (saved.aiProviderId ?? null)
     : form[field] !== saved[field]);
 }
 
@@ -147,12 +153,28 @@ function inspectionFailure(error: unknown): string {
   return error instanceof Error ? error.message : "工作区验证失败，请重试。";
 }
 
+// Same list as EDIT_PACKAGE_REASONING_EFFORTS on the server (feishu-package-config.mjs).
+const EDIT_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
+const RELAY_MODEL_ERRORS: Record<string, string> = {
+  AI_PROVIDER_NONE_ACTIVE: "还没有在“本机设置 → AI 接口”里设定当前中转站。",
+  AI_PROVIDER_KEY_MISSING: "当前中转站没有保存 key，请到“本机设置 → AI 接口”编辑。",
+  AI_PROVIDER_KEY_REJECTED: "当前中转站的 key 不正确或已失效。",
+  AI_PROVIDER_FORBIDDEN: "当前中转站拒绝了请求（常见原因：余额不足或没有权限）。",
+  AI_PROVIDER_TIMEOUT: "连接当前中转站超时。",
+  AI_PROVIDER_UNREACHABLE: "连不上当前中转站。",
+  AI_PROVIDER_MODELS_UNAVAILABLE: "当前中转站没有提供模型列表，可以直接输入模型名。",
+};
+
 export function FeishuPackageManager({ refreshKey = 0, vmDownloadsRequest = 0, vmPmoInitialReady = false, onPackageChange, onError }: Props) {
   const [packages, setPackages] = useState<FeishuPackageSummary[]>([]);
   const [selectedAlias, setSelectedAlias] = useState<string | null>(null);
   const [editorPanel, setEditorPanel] = useState<"package" | "vmDownloads">("package");
   const [form, setForm] = useState<PackageForm>({ ...EMPTY_FORM });
   const [models, setModels] = useState<AiChatModel[]>([]);
+  const [relayModels, setRelayModels] = useState<string[]>([]);
+  const [relayNote, setRelayNote] = useState<string | null>(null);
+  const [relayProfiles, setRelayProfiles] = useState<{ id: string; name: string }[]>([]);
+  const [activeRelayName, setActiveRelayName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -210,6 +232,8 @@ export function FeishuPackageManager({ refreshKey = 0, vmDownloadsRequest = 0, v
   const identityPreview = validationMatchesWorkspace ? workspaceValidation!.inspection
     : form.workspacePath === selected?.workspacePath ? selected?.identity ?? null : null;
   const vmWorkflow = (identityPreview?.workflowTemplate ?? form.workflowTemplate)?.id === "vm_pmo_review_video";
+  // The edit package calls the relay in use itself: any model that relay offers, typed or picked.
+  const editWorkflow = (identityPreview?.workflowTemplate ?? form.workflowTemplate)?.id === "document_edit_zip";
   const requiresWorkspaceValidation = !selected || form.workspacePath !== selected.workspacePath;
   const canSave = Boolean(
     form.alias
@@ -458,6 +482,38 @@ export function FeishuPackageManager({ refreshKey = 0, vmDownloadsRequest = 0, v
     }
   }
 
+  // the saved interfaces an edit package can choose from (names only; keys stay in 本机设置)
+  useEffect(() => {
+    if (!editWorkflow) return;
+    let live = true;
+    getAiProviders().then((settings) => {
+      if (!live) return;
+      setRelayProfiles(settings.profiles.map((profile) => ({ id: profile.id, name: profile.name })));
+      setActiveRelayName(settings.profiles.find((profile) => profile.id === settings.activeId)?.name ?? null);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [editWorkflow]);
+
+  async function discoverRelayModels() {
+    setBusy(true);
+    setRelayNote(null);
+    try {
+      const result = await getActiveRelayModels(form.aiProviderId ?? null);
+      const where = result.provider ? `中转站“${result.provider}”` : "中转站";
+      if (result.ok) {
+        setRelayModels(result.models);
+        setRelayNote(`${where}有 ${result.models.length} 个模型，可在输入框里选，也可以直接输入。`);
+      } else {
+        setRelayModels([]);
+        setRelayNote(RELAY_MODEL_ERRORS[result.errorCode] ?? `${where}没有返回模型列表，可以直接输入模型名。`);
+      }
+    } catch (error) {
+      onError?.(error instanceof Error ? error.message : "获取中转站模型失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function inspectWorkspace() {
     const workspacePath = normalizedWorkspacePath;
     if (!workspacePath) return;
@@ -647,6 +703,30 @@ export function FeishuPackageManager({ refreshKey = 0, vmDownloadsRequest = 0, v
           {declaredZipOutput && <small className="feishu-package-zip-output"><strong>来自 Auto-Cut-Lite</strong><span>{declaredZipOutput.relativeDirectory} → {declaredZipOutput.directory}</span><span>保存或启用时自动创建缺失目录。</span></small>}
           {validationMatchesWorkspace && !declaredZipOutput && <small>该包未声明默认目录，可手动填写 ZIP 生成目录。</small>}
         </label></>}
+        {editWorkflow ? <>
+          <label>中转站<select aria-label="中转站" value={form.aiProviderId ?? ""} onChange={(event) => {
+            update("aiProviderId", event.target.value || null);
+            setRelayModels([]);
+            setRelayNote(null);
+          }}>
+            <option value="">跟随本机设置{activeRelayName ? `（当前：${activeRelayName}）` : ""}</option>
+            {relayProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+            {form.aiProviderId && !relayProfiles.some((profile) => profile.id === form.aiProviderId)
+              && <option value={form.aiProviderId}>（已删除的接口）</option>}
+          </select>
+            <small>从“本机设置 → AI 接口”里存好的接口中选；只影响这个剪辑包，不改 Codex 的全局设置。</small>
+          </label>
+          <label>模型<input aria-label="模型" list="edit-package-relay-models" value={form.model ?? ""} placeholder="从中转站获取，或直接输入"
+            onChange={(event) => update("model", event.target.value.trim() || null)} />
+            <datalist id="edit-package-relay-models">{relayModels.map((model) => <option key={model} value={model} />)}</datalist>
+            {relayNote && <small>{relayNote}</small>}
+          </label>
+          <button type="button" className="secondary" disabled={operationBusy} onClick={() => void discoverRelayModels()}>获取中转站模型</button>
+          <label>推理强度<select value={form.reasoningEffort ?? ""} disabled={!form.model} onChange={(event) => update("reasoningEffort", event.target.value || null)}>
+            <option value="">请选择强度</option>
+            {EDIT_REASONING_EFFORTS.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
+          </select></label>
+        </> : <>
         <label>GPT 模型<select value={form.model ?? ""} onChange={(event) => changeModel(event.target.value)}>
           <option value="">请选择模型</option>
           {modelOptions.map((model) => <option key={model.slug} value={model.slug}>{model.displayName || model.slug}</option>)}
@@ -656,6 +736,7 @@ export function FeishuPackageManager({ refreshKey = 0, vmDownloadsRequest = 0, v
           <option value="">请选择强度</option>
           {reasoningOptions.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
         </select></label>
+        </>}
         <label>最大并发<input type="number" min={1} step={1} value={form.maxConcurrent} onChange={(event) => update("maxConcurrent", Number(event.target.value))} /></label>
         <label>资源组<input value={form.resourceGroups.join(", ")} onChange={(event) => update("resourceGroups", resourceGroupsFrom(event.target.value))} /></label>
         <label className="wide">启动 Prompt<textarea value={form.prompt ?? ""} onChange={(event) => update("prompt", event.target.value || null)} rows={6} /></label>

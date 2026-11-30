@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { runLocalAutoCut, runtimeEntryForTemplate } from "../server/autocut-local-runner.mjs";
+import { packageModelEnvironment, packageRelayEnvironment, runLocalAutoCut, runtimeEntryForTemplate } from "../server/autocut-local-runner.mjs";
 
 // Bound Windows directory-lock cleanup without retrying runtime operations.
 const FIXTURE_CLEANUP_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
@@ -463,6 +463,26 @@ test("each document ZIP template has its own deployed runtime entry", () => {
   assert.throws(() => runtimeEntryForTemplate({ id: "vm_pmo_review_video", version: 1 }), { code: "AUTOCUT_RUNTIME_UNAVAILABLE" });
 });
 
+test("an edit package's chosen AI interface goes to its run only; none chosen passes nothing", async () => {
+  const edit = { id: "document_edit_zip", version: 1 };
+  const resolve = async (id) => ({ name: "Claude 接口", baseUrl: "https://relay.example", wireApi: "responses", apiKey: `key-${id}` });
+  assert.deepEqual(await packageRelayEnvironment({ aiProviderId: "p1" }, edit, resolve), {
+    CODEX_AUTOCUT_RELAY_NAME: "Claude 接口", CODEX_AUTOCUT_RELAY_BASE_URL: "https://relay.example",
+    CODEX_AUTOCUT_RELAY_WIRE_API: "responses", CODEX_AUTOCUT_RELAY_API_KEY: "key-p1" });
+  assert.deepEqual(await packageRelayEnvironment({ aiProviderId: null }, edit, resolve), {});
+  assert.deepEqual(await packageRelayEnvironment({ aiProviderId: "p1" }, { id: "document_draft_zip", version: 1 }, resolve), {});
+  await assert.rejects(() => packageRelayEnvironment({ aiProviderId: "gone" }, edit, async () => { throw new Error("missing"); }),
+    { code: "AUTOCUT_AI_PROVIDER_UNAVAILABLE" });
+});
+
+test("the edit package gets the card model and reasoning effort; Lite runs do not", () => {
+  const edit = { id: "document_edit_zip", version: 1 };
+  assert.deepEqual(packageModelEnvironment({ model: " gpt-6-astra ", reasoningEffort: "ultra" }, edit),
+    { CODEX_AUTOCUT_MODEL: "gpt-6-astra", CODEX_AUTOCUT_REASONING_EFFORT: "ultra" });
+  assert.deepEqual(packageModelEnvironment({ model: null, reasoningEffort: "" }, edit), {});
+  assert.deepEqual(packageModelEnvironment({ model: "gpt-6.1-sol", reasoningEffort: "ultra" }, { id: "document_draft_zip", version: 1 }), {});
+});
+
 // Spawning a .cmd shim needs a shell on Windows, which the runner never uses; POSIX only.
 test("a document_edit_zip package starts its own deployed module with the same run contract",
   { skip: process.platform === "win32" && "needs a POSIX shim standing in for python" }, async () => {
@@ -490,7 +510,8 @@ test("a document_edit_zip package starts its own deployed module with the same r
 import { writeFileSync } from "node:fs";
 writeFileSync(process.env.RUNNER_CAPTURE_PATH, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(),
   readiness: process.env.AUTOEDIT_READINESS_PATH ?? null, lite: process.env.AUTOCUT_LITE_READINESS_PATH ?? null,
-  stage: process.env.CODEX_AUTOCUT_STAGE_ID }));
+  stage: process.env.CODEX_AUTOCUT_STAGE_ID, model: process.env.CODEX_AUTOCUT_MODEL ?? null,
+  effort: process.env.CODEX_AUTOCUT_REASONING_EFFORT ?? null }));
 `);
     const larkDirectory = path.join(root, "user npm");
     const larkScript = path.join(larkDirectory, "node_modules", "@larksuite", "cli", "scripts", "run.js");
@@ -523,8 +544,10 @@ writeFileSync(process.env.RUNNER_CAPTURE_PATH, JSON.stringify({ args: process.ar
     await writeFile(path.join(localAppData, "Auto-Cut", "auto-cut-autoedit", "deployment-report.json"), JSON.stringify(report));
     await runLocalAutoCut({
       run,
-      packageConfig: { workspacePath, workflowTemplate: { id: "document_edit_zip", version: 1 } },
-      environment: { ...process.env, LOCALAPPDATA: localAppData, RUNNER_CAPTURE_PATH: capturePath },
+      packageConfig: { workspacePath, workflowTemplate: { id: "document_edit_zip", version: 1 }, model: "card-model",
+        reasoningEffort: "ultra" },
+      environment: { ...process.env, LOCALAPPDATA: localAppData, RUNNER_CAPTURE_PATH: capturePath,
+        CODEX_AUTOCUT_MODEL: "stale-inherited-model" },
     });
     const capture = await waitForJson(capturePath);
     assert.deepEqual(capture.args, [
@@ -540,6 +563,7 @@ writeFileSync(process.env.RUNNER_CAPTURE_PATH, JSON.stringify({ args: process.ar
     assert.equal(await realpath(capture.cwd), await realpath(runtimeRoot));
     assert.equal(capture.readiness, path.join(localAppData, "Auto-Cut", "auto-cut-autoedit", "runtime-readiness.json"));
     assert.equal(capture.stage, "first_review");
+    assert.deepEqual([capture.model, capture.effort], ["card-model", "ultra"]);
   } finally {
     await rm(root, FIXTURE_CLEANUP_OPTIONS);
   }
