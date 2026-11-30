@@ -155,6 +155,25 @@ test("the Volcengine check posts one silent second and reads the status header",
     { ok: false, errorCode: "VOLC_ASR_REJECTED", status: Number("45000001") });
 });
 
+test("a missing resource ID falls back to model 2.0, never the retired 1.0 ID", async (t) => {
+  // 1.0 and 2.0 bill under different items, so falling back to 1.0 spends account
+  // balance while a 2.0 recording package goes undeducted (2026-11-30).
+  const ok = fakeFetch();
+  await verifyVolcAsr({ appId: "123", accessToken: "token-1234", fetchImpl: ok.impl });
+  assert.equal(ok.calls[0].init.headers["X-Api-Resource-Id"], "volc.seedasr.auc");
+
+  const x = await fixture(t);
+  await writeFile(x.volcEnv, "VOLC_ASR_APP_ID=old-app\n", "utf8");
+  // Saving without a resource ID must not write the retired ID back into the file.
+  await x.store.saveVolc({ mode: "api_key", apiKey: "volc-api-key-1234" });
+  assert.match(await readFile(x.volcEnv, "utf8"), /^VOLC_ASR_RESOURCE_ID=volc\.seedasr\.auc$/mu);
+
+  // The credential test posts a silent second too, so it must carry the same ID.
+  await x.store.testVolc({ mode: "api_key", apiKey: "volc-api-key-1234" });
+  const posted = x.remote.calls.filter((call) => call.url.includes("openspeech.bytedance.com"));
+  assert.equal(posted.at(-1).init.headers["X-Api-Resource-Id"], "volc.seedasr.auc");
+});
+
 test("saving Volcengine ASR keeps the rest of the runtime .env and backs it up", async (t) => {
   const x = await fixture(t);
   await writeFile(x.volcEnv, "VOLC_ASR_APP_ID=old-app\nAUTO_CUT_AI_REVIEW=1\n", "utf8");

@@ -114,7 +114,7 @@ describe("LocalAccountSettings", () => {
     const speechButtons = screen.getAllByRole("button", { name: "验证并保存" });
     fireEvent.click(speechButtons.at(-1)!);
     await waitFor(() => expect(api.saveVolcAccount).toHaveBeenCalledWith({ mode: "api_key", appId: "",
-      apiKey: "volc-api-key-1234", resourceId: "volc.bigasr.auc" }));
+      apiKey: "volc-api-key-1234", resourceId: "volc.seedasr.auc" }));
   });
 
   it("switches to another lark-cli app profile the user picks", async () => {

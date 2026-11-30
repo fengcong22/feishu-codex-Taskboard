@@ -27,6 +27,10 @@ const LARK_LOGIN_TIMEOUT_MS = 30_000;
 const FEISHU_TIMEOUT_MS = 15_000;
 const VOLC_TIMEOUT_MS = 20_000;
 const VOLC_SUBMIT_URL = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit";
+// The recording standard model (2.0). Model 1.0 (volc.bigasr.auc) bills under a
+// separate item, so defaulting to it spends account balance while a 2.0 package
+// goes undeducted (2026-11-30).
+const VOLC_DEFAULT_RESOURCE = "volc.seedasr.auc";
 const VOLC_RESOURCE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/u;
 const VOLC_TOKEN = /^[\x21-\x7e]{8,4096}$/u;
 
@@ -133,7 +137,7 @@ export async function verifyVolcAsr({ appId, accessToken, apiKey, resourceId, fe
     request: { model_name: "bigmodel", enable_itn: true, enable_punc: true, enable_ddc: true },
   };
   const headers = { "content-type": "application/json; charset=utf-8",
-    "X-Api-Resource-Id": resourceId || "volc.bigasr.auc", "X-Api-Request-Id": globalThis.crypto.randomUUID(),
+    "X-Api-Resource-Id": resourceId || VOLC_DEFAULT_RESOURCE, "X-Api-Request-Id": globalThis.crypto.randomUUID(),
     "X-Api-Sequence": "-1" };
   if (apiKey) headers["X-Api-Key"] = apiKey;
   else { headers["X-Api-App-Key"] = appId; headers["X-Api-Access-Key"] = accessToken; }
@@ -329,7 +333,7 @@ export function createLocalAccountStore({ dataDirectory, environment = process.e
     if (!volcEnvAvailable) throw new ApiError(503, "VOLC_ASR_STORE_UNAVAILABLE", "本机没有 Auto-Cut 运行时配置目录");
     const mode = input.mode === "api_key" ? "api_key" : "app_id_token";
     const resourceId = typeof input.resourceId === "string" && input.resourceId.trim() ? input.resourceId.trim()
-      : "volc.bigasr.auc";
+      : VOLC_DEFAULT_RESOURCE;
     if (!VOLC_RESOURCE.test(resourceId)) throw invalid("VOLC_ASR_INVALID", "Resource ID 不是有效值");
     let appId = "", accessToken = "", apiKey = "";
     if (mode === "api_key") {
@@ -357,7 +361,7 @@ export function createLocalAccountStore({ dataDirectory, environment = process.e
     return { ok: true, state: await volcState() };
   }
   async function testVolc(input) {
-    const resourceId = typeof input.resourceId === "string" && input.resourceId.trim() ? input.resourceId.trim() : "volc.bigasr.auc";
+    const resourceId = typeof input.resourceId === "string" && input.resourceId.trim() ? input.resourceId.trim() : VOLC_DEFAULT_RESOURCE;
     if (!VOLC_RESOURCE.test(resourceId)) throw invalid("VOLC_ASR_INVALID", "Resource ID 不是有效值");
     const mode = input.mode === "api_key" ? "api_key" : "app_id_token";
     const appId = typeof input.appId === "string" ? input.appId.trim() : "";

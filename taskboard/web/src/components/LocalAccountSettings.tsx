@@ -366,7 +366,7 @@ function VolcAccountSection({ state, busy, run, load, setNotice, checkMessage, i
             onClick={() => {
               setCheck(null);
               setEditing({ mode: volc.mode ?? "app_id_token", appId: volc.appId ?? "",
-                resourceId: volc.resourceId ?? "volc.bigasr.auc" });
+                resourceId: volc.resourceId ?? "volc.seedasr.auc" });
             }}>{volc.configured ? text("修改凭据", "Change credential") : text("绑定凭据", "Bind credential")}</button>
         </div>}
         {editing && <div className="local-account-form">
@@ -397,7 +397,7 @@ function VolcAccountSection({ state, busy, run, load, setNotice, checkMessage, i
           </label>}
           <label className="local-account-field" htmlFor={`${idPrefix}-volc-resource`}>Resource ID
             <input id={`${idPrefix}-volc-resource`} value={editing.resourceId ?? ""} maxLength={128}
-              placeholder="volc.bigasr.auc"
+              placeholder="volc.seedasr.auc"
               onChange={(event) => { setEditing({ ...editing, resourceId: event.target.value }); setCheck(null); }} />
           </label>
           <div className="local-account-actions">
