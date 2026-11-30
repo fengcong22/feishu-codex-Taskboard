@@ -6538,8 +6538,8 @@ export function createTaskboardServer(options = {}) {
           }
           if (action === "bind" && request.method === "POST") {
             const input = await readAccountJson(new Set(["existing", "profileName", "appId", "appSecret", "brand"]));
-            if (input.existing !== "profile" && input.existing !== "new") {
-              throw new ApiError(400, "LARK_APP_INVALID", "existing 只能是 profile 或 new");
+            if (!["profile", "saved", "new"].includes(input.existing)) {
+              throw new ApiError(400, "LARK_APP_INVALID", "existing 只能是 profile、saved 或 new");
             }
             const result = await localAccounts.larkBindApp(input);
             if (result.ok) events.emit("local-accounts.updated", {});

@@ -243,6 +243,14 @@ function LarkAccountSection({ state, busy, run, load, setNotice, idPrefix }: Sec
               </option>)}
             </select>
           </label>}
+          {state.feishu.saved && !state.feishu.matchesLark && <button type="button" className="button" disabled={busy !== null}
+            onClick={() => void run("lark-saved", async () => {
+              const result = await bindLarkApp({ existing: "saved" });
+              if (!result.ok) throw new Error(text("绑定失败：请先在上面「飞书应用」保存一个应用。",
+                "Binding failed; save an app under “Feishu app” first."));
+              await load(); await loadProfiles();
+              setNotice(text("lark-cli 已改用与 Bridge 相同的飞书应用。", "lark-cli now uses the same Feishu app as the Bridge."));
+            })}>{text("改用 Bridge 的飞书应用", "Use the Bridge's Feishu app")}</button>}
           <button type="button" className="button secondary" disabled={busy !== null}
             onClick={() => setNewApp({ appId: "", appSecret: "" })}>{text("新建飞书应用", "Create Feishu app")}</button>
         </div>}

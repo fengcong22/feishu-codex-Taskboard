@@ -424,7 +424,7 @@ export function getLarkProfiles(signal?: AbortSignal): Promise<LocalAccountLarkP
   return request<LocalAccountLarkProfiles>(`${LOCAL_ACCOUNTS}/lark/profiles`, { signal });
 }
 
-export function bindLarkApp(input: { existing: "profile" | "new"; profileName?: string; appId?: string;
+export function bindLarkApp(input: { existing: "profile" | "saved" | "new"; profileName?: string; appId?: string;
   appSecret?: string; brand?: string }): Promise<LocalAccountLarkBind> {
   return request<LocalAccountLarkBind>(`${LOCAL_ACCOUNTS}/lark/bind`, localSettingsWrite("POST", input));
 }

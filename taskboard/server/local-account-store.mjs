@@ -36,9 +36,13 @@ function child(executable, args, { timeout, env, input, maxBuffer = 256 * 1024 }
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
+    // Node refuses to spawn a .cmd/.bat itself, so a Windows npm shim goes through cmd.exe.
+    const shim = process.platform === "win32" && /\.(cmd|bat)$/iu.test(executable);
+    const command = shim ? "cmd.exe" : executable;
+    const argv = shim ? ["/d", "/s", "/c", executable, ...args] : args;
     let spawned;
     try {
-      spawned = spawn(executable, args, { windowsHide: true, env: env ?? process.env,
+      spawned = spawn(command, argv, { windowsHide: true, env: env ?? process.env, windowsVerbatimArguments: shim,
         stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
     } catch (error) { finish({ ok: false, code: "SPAWN_FAILED", stdout: "", stderr: String(error?.code ?? "") }); return; }
     let stdout = "", stderr = "";
@@ -232,9 +236,10 @@ export function createLocalAccountStore({ dataDirectory, environment = process.e
   }
 
   /**
-   * Creates a Feishu app for lark-cli (`config init --new`), or switches to a profile it already
-   * has. `config bind` is deliberately not used: it binds an AI Agent workspace and locks an
-   * identity policy, which is not what picking an app for this computer means.
+   * Points lark-cli at an app. `profile` switches to a profile it already has; anything else adds
+   * the app as a profile and makes it active, so several apps can coexist instead of one being
+   * overwritten. `config bind` is deliberately not used: it binds an AI Agent workspace and locks
+   * an identity policy, which is not what picking an app for this computer means.
    */
   async function larkBindApp(input) {
     if (input.existing === "profile") {
@@ -246,11 +251,23 @@ export function createLocalAccountStore({ dataDirectory, environment = process.e
       if (!result.ok) return { ok: false, errorCode: "LARK_PROFILE_SWITCH_FAILED" };
       return { ok: true, status: await larkStatus() };
     }
+    if (input.existing === "saved") {
+      // The app already bound for the Bridge: reuse that secret instead of making the operator
+      // type it twice, so both halves use one app.
+      const saved = await readLocalCredentialsPayload({ dataDirectory, protection });
+      const app = feishuFromPayload(saved);
+      if (!app) return { ok: false, errorCode: "LARK_SAVED_APP_MISSING" };
+      const result = await runCli(larkExecutable, ["profile", "add", "--name", app.appId,
+        "--app-id", app.appId, "--brand", "feishu", "--app-secret-stdin", "--use"],
+      { timeout: LARK_LOGIN_TIMEOUT_MS, env: environment, input: app.appSecret });
+      if (!result.ok) return { ok: false, errorCode: "LARK_APP_BIND_FAILED" };
+      return { ok: true, status: await larkStatus() };
+    }
     if (!validFeishuAppId(input.appId) || !validFeishuAppSecret(input.appSecret)) {
       throw invalid("LARK_APP_INVALID", "App ID 应以 cli_ 开头，App Secret 不能为空");
     }
-    const result = await runCli(larkExecutable, ["config", "init", "--new", "--force-init",
-      "--app-id", input.appId, "--brand", input.brand === "lark" ? "lark" : "feishu", "--app-secret-stdin"],
+    const result = await runCli(larkExecutable, ["profile", "add", "--name", input.appId,
+      "--app-id", input.appId, "--brand", input.brand === "lark" ? "lark" : "feishu", "--app-secret-stdin", "--use"],
     { timeout: LARK_LOGIN_TIMEOUT_MS, env: environment, input: input.appSecret });
     if (!result.ok) return { ok: false, errorCode: "LARK_APP_BIND_FAILED" };
     return { ok: true, status: await larkStatus() };

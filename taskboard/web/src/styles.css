@@ -16277,41 +16277,124 @@ body:has(.feishu-configuration-stack) .ai-chat-launcher {
   overflow: auto;
 }
 
+/* 本机设置 → 账号接入. Flat rows separated by hairlines rather than nested boxes, so the
+   dialog reads as one list of accounts; each row keeps its state on the right. */
 .local-account-settings {
-  border-top: 1px solid var(--border, #e5e7eb);
-  margin-top: 12px;
-  padding-top: 12px;
+  border-top: var(--border-hairline) solid var(--border);
+  margin-top: 16px;
+  padding-top: 16px;
+  display: grid;
+  gap: 2px;
+}
+
+.local-account-settings h3 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.local-account-intro {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.local-account-block {
+  padding: 14px 0;
+  border-top: var(--border-hairline) solid var(--border);
   display: grid;
   gap: 10px;
 }
+.local-account-block:first-of-type { border-top: 0; padding-top: 4px; }
 
-.local-account-settings h3 { margin: 0; font-size: 15px; }
-.local-account-intro, .local-account-hint { margin: 0; font-size: 12px; opacity: 0.78; }
-.local-account-block {
-  border: 1px solid var(--border, #e5e7eb);
-  border-radius: 8px;
-  padding: 10px;
+.local-account-heading {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.local-account-heading strong { font-weight: 500; color: var(--text-primary); }
+
+/* State reads as a quiet dot plus a short label, not a coloured badge. */
+.local-account-ok, .local-account-muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.local-account-ok::before, .local-account-muted::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-quaternary);
+}
+.local-account-ok::before { background: var(--success); }
+
+.local-account-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-tertiary);
+}
+.local-account-hint code { font-size: 11px; color: var(--text-secondary); }
+.local-account-warn {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  padding-left: 11px;
+  border-left: 2px solid var(--warning);
+}
+
+.local-account-field {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.local-account-field input, .local-account-field select {
+  width: 100%;
+  font-size: 13px;
+  padding: 6px 9px;
+}
+.local-account-field + .local-account-field { margin-top: 2px; }
+
+.local-account-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 2px;
+}
+.local-account-actions select { width: auto; max-width: 240px; }
+
+.local-account-form { display: grid; gap: 10px; }
+.local-account-login {
   display: grid;
   gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
-.local-account-heading { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
-.local-account-ok { font-size: 12px; color: #15803d; }
-.local-account-muted { font-size: 12px; opacity: 0.7; }
-.local-account-warn { margin: 0; font-size: 12px; color: #b45309; }
-.local-account-field { display: grid; gap: 4px; font-size: 13px; }
-.local-account-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.local-account-form { display: grid; gap: 8px; }
-.local-account-login { display: grid; gap: 8px; font-size: 13px; }
-.local-account-login p { margin: 0; }
-.local-account-link { font-size: 12px; overflow-wrap: anywhere; }
+.local-account-login p { margin: 0; line-height: 1.6; }
+.local-account-link { font-size: 12px; overflow-wrap: anywhere; color: var(--accent); }
 .local-account-qr {
   margin: 0;
+  align-self: start;
+  padding: 10px;
+  border-radius: 6px;
+  background: #fff;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 6px;
   line-height: 6px;
   white-space: pre;
   overflow: auto;
   max-height: 260px;
+  max-width: 100%;
 }
 
 .local-settings-dialog:has(.ai-provider-settings) {
