@@ -5544,6 +5544,13 @@ export function createTaskboardServer(options = {}) {
               subjectVersion,
               packageSnapshot,
               controlledContext,
+              outputsBefore: database.countFeishuAutoCutCompletedOutputs({
+                baseToken: origin.baseToken,
+                tableId: origin.tableId,
+                recordId: origin.recordId,
+                stageId: origin.stageId,
+                excludeRunId: createdRun.id,
+              }),
             });
             database.markFeishuAutoCutRunPrepared(createdRun.id, prepared);
             return {
@@ -5735,6 +5742,13 @@ export function createTaskboardServer(options = {}) {
         subjectVersion,
         packageSnapshot,
         controlledContext,
+        outputsBefore: database.countFeishuAutoCutCompletedOutputs({
+          baseToken: origin.baseToken,
+          tableId: origin.tableId,
+          recordId: origin.recordId,
+          stageId: origin.stageId,
+          excludeRunId: run.id,
+        }),
       });
       assertStartAllowed();
       aiChat.recordLocalProgress(run.id, { phase: "input_prepare", status: "complete" });
