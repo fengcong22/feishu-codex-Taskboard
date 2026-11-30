@@ -97,6 +97,22 @@ function FeishuAccountSection({ state, busy, run, load, setNotice, checkMessage,
   const [appSecret, setAppSecret] = useState("");
   const [check, setCheck] = useState<LocalAccountCheck | null>(null);
   const feishu = state.feishu;
+  // Chrome fills a password field in a dialog even with autocomplete off, and the filled dots look
+  // exactly like a saved secret — saving then overwrites the app with whatever the browser chose.
+  // Clear a value that appeared without the operator touching the field; a real paste focuses it.
+  const secretRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const input = secretRef.current;
+    if (!input) return;
+    const clearFilled = () => {
+      if (input.value && document.activeElement !== input) {
+        input.value = "";
+        setAppSecret("");
+      }
+    };
+    const timer = setTimeout(clearFilled, 300);
+    return () => clearTimeout(timer);
+  }, []);
 
   return (
     <div className="local-account-block">
@@ -122,7 +138,8 @@ function FeishuAccountSection({ state, busy, run, load, setNotice, checkMessage,
             onChange={(event) => { setAppId(event.target.value); setCheck(null); }} />
         </label>
         <label className="local-account-field" htmlFor={`${idPrefix}-feishu-secret`}>{text("App Secret", "App Secret")}
-          <input id={`${idPrefix}-feishu-secret`} type="password" autoComplete="off" value={appSecret} maxLength={512}
+          <input id={`${idPrefix}-feishu-secret`} ref={secretRef} type="password" autoComplete="new-password"
+            data-lpignore="true" value={appSecret} maxLength={512}
             placeholder={feishu.saved ? text("留空表示不修改", "Leave blank to keep the saved secret") : ""}
             disabled={busy !== null}
             onChange={(event) => { setAppSecret(event.target.value); setCheck(null); }} />
@@ -213,10 +230,13 @@ function LarkAccountSection({ state, busy, run, load, setNotice, idPrefix }: Sec
             "The edit packages use this computer's lark-cli login to read and write Feishu. Authorizing happens in a browser.")}
         </p>
         {!newApp && <div className="local-account-actions">
-          {!lark.loggedIn && <button type="button" className="button" disabled={busy !== null || Boolean(login?.ok)}
-            onClick={() => void run("lark-login", startLogin)}>
-            {busy === "lark-login" ? text("正在获取授权…", "Requesting authorization…") : text("登录飞书", "Sign in to Feishu")}
-          </button>}
+          {/* Available whether or not a login already exists: switching apps leaves the bot
+              identity in place, and only a fresh user login fixes that. */}
+          <button type="button" className={lark.loggedIn ? "button secondary" : "button"}
+            disabled={busy !== null || Boolean(login?.ok)} onClick={() => void run("lark-login", startLogin)}>
+            {busy === "lark-login" ? text("正在获取授权…", "Requesting authorization…")
+              : lark.loggedIn ? text("重新授权", "Authorize again") : text("登录飞书", "Sign in to Feishu")}
+          </button>
           {lark.loggedIn && <button type="button" className="button secondary" disabled={busy !== null}
             onClick={() => void run("lark-logout", async () => {
               await logoutLark();
