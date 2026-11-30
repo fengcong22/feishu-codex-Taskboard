@@ -38,7 +38,21 @@ function identifier(value, name) {
   return normalized;
 }
 
-function safeName(value, name) {
+/**
+ * The ZIP of the Nth output of one course record and stage: the first keeps the plain name,
+ * the second and later end in "_v2", "_v3" ... so each can be placed in the destination folder
+ * beside the ones before it (the upload never overwrites a different ZIP with the same name).
+ * The tag is appended after the name is cut to length, in room reserved for it, so a long
+ * course name cannot cut it off and make two versions the same.
+ */
+export function versionTag(producedBefore) {
+  if (!Number.isSafeInteger(producedBefore) || producedBefore < 0) {
+    throw fail("AUTOCUT_RUN_INPUT_INVALID", "The number of earlier outputs is invalid", 400);
+  }
+  return producedBefore === 0 ? "" : `_v${producedBefore + 1}`;
+}
+
+function safeName(value, name, tag = "") {
   const requested = text(value, name);
   let normalized = requested
     .replace(INVALID_ARTIFACT_NAME_CHARS, "_")
@@ -48,11 +62,13 @@ function safeName(value, name) {
   if (normalized.toLowerCase().endsWith(".zip")) {
     normalized = normalized.slice(0, -4).replace(/[ .]+$/gu, "");
   }
+  const room = MAX_ARTIFACT_NAME_CHARS - [...tag].length;
   const characters = [...normalized];
-  if (characters.length > MAX_ARTIFACT_NAME_CHARS) {
-    normalized = characters.slice(0, MAX_ARTIFACT_NAME_CHARS).join("").replace(/[ .]+$/gu, "");
+  if (characters.length > room) {
+    normalized = characters.slice(0, room).join("").replace(/[ .]+$/gu, "");
   }
   if (!normalized) normalized = "_";
+  normalized += tag;
   const [stem] = normalized.split(".", 1);
   if (WINDOWS_RESERVED_NAMES.has(stem.toUpperCase())) normalized = `_${normalized}`;
   return normalized;
@@ -137,6 +153,9 @@ export async function prepareFeishuRunInputs({
   subjectVersion,
   packageSnapshot,
   controlledContext,
+  // How many runs of this record and stage already produced a ZIP (not counting this one):
+  // the name carries it from the second on. 0 keeps the plain name.
+  outputsBefore = 0,
 }) {
   const workflowTemplate = assertPackageWorkflowExecutable(packageSnapshot?.workflowTemplate);
   const packageOptions = packageOptionsFor(workflowTemplate, subjectVersion);
@@ -169,7 +188,7 @@ export async function prepareFeishuRunInputs({
     throw fail("naming_value_not_unique", "The naming field result is not proven unique");
   }
   const suffix = text(stage.nameSuffix ?? stage.name_suffix, "stage.nameSuffix");
-  const artifactName = safeName(`${naming}${suffix}`, "artifactName");
+  const artifactName = safeName(`${naming}${suffix}`, "artifactName", versionTag(outputsBefore));
   const jobRoot = path.join(root, "autocut-runs", taskId, runId);
   const draftsRoot = path.join(jobRoot, "drafts");
   await mkdir(draftsRoot, { recursive: true, mode: 0o700 });

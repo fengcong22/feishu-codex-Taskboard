@@ -4826,6 +4826,28 @@ export class TaskboardDatabase {
     return feishuAutoCutRunFromRow(row);
   }
 
+  /**
+   * How many runs of this course record and stage have already produced a ZIP (state
+   * "completed"), whichever task they ran under. The next ZIP of the same record and stage
+   * carries this number plus one in its name, so it cannot collide with the one already in
+   * the destination folder. A run in preparation or blocked has produced nothing, and the run
+   * being prepared is never counted: preparing it again must give it the same name.
+   */
+  countFeishuAutoCutCompletedOutputs({ baseToken, tableId, recordId, stageId, excludeRunId = null }) {
+    for (const [value, name] of [[baseToken, "baseToken"], [tableId, "tableId"], [recordId, "recordId"], [stageId, "stageId"]]) {
+      if (typeof value !== "string" || value === "") {
+        throw new ApiError(400, "INVALID_FIELD", `${name} is required`);
+      }
+    }
+    return this.database.prepare(`
+      SELECT COUNT(*) AS value
+      FROM feishu_autocut_runs AS run
+      JOIN feishu_task_origins AS origin ON origin.task_id = run.task_id
+      WHERE origin.base_token = ? AND origin.table_id = ? AND origin.record_id = ?
+        AND run.stage_id = ? AND run.state = 'completed' AND run.run_id IS NOT ?
+    `).get(baseToken, tableId, recordId, stageId, excludeRunId)?.value ?? 0;
+  }
+
   listFeishuAutoCutRuns(taskId) {
     this.#requireTask(taskId);
     return this.database.prepare(`
