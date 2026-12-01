@@ -11,6 +11,7 @@ import {
 import { LinearIcon } from "./LinearIcon";
 import { DeleteIcon, PlusIcon, RefreshIcon, StatusIcon } from "./SemanticIcons";
 import { TaskCard } from "./TaskCard";
+import { BulkSelectAll, BulkSelectOverlay, useBulkTaskSelection } from "./BulkTaskSelection";
 // The marker remains visible during dragover even when drag payload values are protected.
 // @ts-expect-error The helper's structural contract is covered by node tests.
 import { hasUnifiedWorkflowDragType } from "../unifiedWorkflowDropGuard.mjs";
@@ -47,8 +48,11 @@ function ArchivedTaskCard({
 }: ArchivedTaskCardProps) {
   const { language, locale, text } = useTaskboardI18n();
   const displayIdentifier = task.externalKey ?? task.identifier;
+  const bulkSelection = useBulkTaskSelection();
+  const bulkSelecting = Boolean(bulkSelection?.active);
+  const bulkSelected = bulkSelecting && bulkSelection!.selectedIds.has(task.id);
   return (
-    <article className={`task-card task-card-sidebar archived-task-card status-${task.status}`}>
+    <article className={`task-card task-card-sidebar archived-task-card status-${task.status}${bulkSelecting ? " is-bulk-selecting" : ""}${bulkSelected ? " is-bulk-selected" : ""}`}>
       <div className="card-topline">
         <span className="task-identifier">ID: {displayIdentifier}</span>
         <span className="archived-task-date">{archivedDate(task.archivedAt, locale, text)}</span>
@@ -59,7 +63,7 @@ function ArchivedTaskCard({
           <StatusIcon status={task.status} size={14} />
           {taskStatusLabel(language, task.status)}
         </span>
-        {task.source !== "jira" && (
+        {task.source !== "jira" && !bulkSelecting && (
           <>
             <button
               className="archived-task-action archived-task-restore"
@@ -83,6 +87,7 @@ function ArchivedTaskCard({
           </>
         )}
       </div>
+      {task.source !== "jira" && <BulkSelectOverlay task={task} />}
     </article>
   );
 }
@@ -116,6 +121,7 @@ export function ArchivedTasksColumn({
             {text("已归档", "Archived")}{tasks.length > 0 ? ` ${tasks.length}` : ""}
           </h2>
         </div>
+        <BulkSelectAll tasks={tasks.filter((task) => task.source !== "jira")} />
       </header>
       <div className="column-list">
         {tasks.map((task) => (
@@ -341,6 +347,9 @@ export function OtherTasksPanel({
         })}
       </div>
 
+      <div className="other-tasks-bulk-select">
+        <BulkSelectAll tasks={archived ? archivedTasks.filter((task) => task.source !== "jira") : tasks} />
+      </div>
       {taskStatusTab && onCreate && (
         <button
           className="other-tasks-add"

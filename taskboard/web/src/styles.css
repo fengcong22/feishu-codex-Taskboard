@@ -16462,3 +16462,84 @@ body:has(.feishu-configuration-stack) .ai-chat-launcher {
 }
 .package-workflow-archived-restore { flex: 0 0 auto; }
 .package-workflow-archived-note { margin: 2px 0 0; color: var(--text-tertiary); font-size: 11px; }
+
+/* Bulk selection: archive / restore / delete many cards at once. */
+.bulk-selection-toggle {
+  height: 28px;
+  padding: 0 10px;
+  border: var(--border-hairline) solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bulk-selection-toggle:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-primary); }
+.bulk-selection-toggle.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.bulk-select-all {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bulk-select-all input { margin: 0; cursor: pointer; }
+.other-tasks-bulk-select:has(.bulk-select-all) { display: flex; padding: 0 12px 6px; }
+.package-workflow-archived .bulk-select-all { margin: 0 0 4px; }
+.task-card > .bulk-select-overlay, .bulk-select-overlay {
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 7px;
+  border-radius: inherit;
+  cursor: pointer;
+}
+.bulk-select-overlay input { width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: var(--accent); }
+.package-workflow-archived-row { position: relative; }
+.package-workflow-archived-row .bulk-select-overlay { justify-content: flex-start; align-items: center; padding: 0 4px; }
+.package-workflow-archived-row:has(.bulk-select-overlay) { padding-left: 26px; }
+.task-card.is-bulk-selected { outline: 2px solid var(--accent); outline-offset: -1px; }
+.bulk-action-bar {
+  position: absolute;
+  z-index: 60;
+  left: 50%;
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 14px;
+  border: var(--border-hairline) solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow: var(--dialog-shadow);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.bulk-action-count { margin-right: 6px; color: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bulk-action-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.bulk-action-bar button svg { width: 14px; height: 14px; }
+.bulk-action-bar button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-primary); }
+.bulk-action-bar button.is-danger:hover:not(:disabled) { color: var(--danger); }
+.bulk-action-bar button:disabled { opacity: 0.45; cursor: default; }
+.bulk-delete-preview { max-height: 132px; margin: 10px 0 0; padding-left: 18px; overflow: auto; color: var(--text-secondary); font-size: 11px; }
+.bulk-delete-preview li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

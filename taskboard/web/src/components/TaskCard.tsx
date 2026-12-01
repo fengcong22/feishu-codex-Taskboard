@@ -25,6 +25,7 @@ import { LabelPicker } from "./LabelPicker";
 import { TaskPropertyPicker } from "./TaskPropertyPicker";
 import { TaskConversationMenu } from "./TaskConversationMenu";
 import { TaskboardIcon } from "./TaskboardIcon";
+import { BulkSelectOverlay, useBulkTaskSelection } from "./BulkTaskSelection";
 import completeIcon from "../assets/figma-taskboard/card-complete.svg";
 import processingAnimation from "../assets/figma-taskboard/loading-16.svg";
 // The marker is shared with the unified board's protected-drag check.
@@ -467,6 +468,9 @@ export function TaskCard({
 }: TaskCardProps) {
   const { locale, text } = useTaskboardI18n();
   const displayIdentifier = task.externalKey ?? task.identifier;
+  const bulkSelection = useBulkTaskSelection();
+  const bulkSelecting = Boolean(bulkSelection?.active);
+  const bulkSelected = bulkSelecting && bulkSelection!.selectedIds.has(task.id);
   const [propertyMenu, setPropertyMenu] = useState<"priority" | "labels" | "assignee" | null>(null);
   const [savingProperty, setSavingProperty] = useState<"priority" | "labels" | "dueDate" | "assignee" | null>(null);
   const creator: ActorIdentity = {
@@ -510,12 +514,12 @@ export function TaskCard({
 
   return (
     <article
-      className={`task-card task-card-${variant} status-${task.status}${actions ? " has-package-actions" : ""}${showsToplineConversation ? " has-topline-conversation" : ""}${processingCard ? " is-processing-card" : ""}${processingCard && presentation.processing.running ? " is-running-card" : ""}${image ? " has-media" : ""}${presentation.unread ? " is-unread" : ""}${isDragging ? " is-dragging" : ""}${dragShift ? " is-drag-shifted" : ""}${isMoving ? " is-moving" : ""}${isSettling ? " is-settling" : ""}${isContextMenuOpen ? " is-context-open" : ""}${propertyMenu ? " is-property-menu-open" : ""}`}
+      className={`task-card task-card-${variant} status-${task.status}${actions ? " has-package-actions" : ""}${showsToplineConversation ? " has-topline-conversation" : ""}${processingCard ? " is-processing-card" : ""}${processingCard && presentation.processing.running ? " is-running-card" : ""}${image ? " has-media" : ""}${presentation.unread ? " is-unread" : ""}${isDragging ? " is-dragging" : ""}${dragShift ? " is-drag-shifted" : ""}${isMoving ? " is-moving" : ""}${isSettling ? " is-settling" : ""}${isContextMenuOpen ? " is-context-open" : ""}${propertyMenu ? " is-property-menu-open" : ""}${bulkSelecting ? " is-bulk-selecting" : ""}${bulkSelected ? " is-bulk-selected" : ""}`}
       style={{
         viewTransitionName: task.status === "in_review" ? `review-task-${task.id}` : "none",
         ...(dragShift ? { transform: `translate3d(0, ${dragShift}px, 0)` } : {}),
       }}
-      draggable={dragEnabled && !isMoving}
+      draggable={dragEnabled && !isMoving && !bulkSelecting}
       data-drag-source={dragEnabled ? dragSourceSurface : undefined}
       aria-labelledby={`task-${task.id}-title`}
       data-task-id={task.id}
@@ -682,7 +686,8 @@ export function TaskCard({
           </time>
         </div>
       )}
-      {actions}
+      {bulkSelecting ? null : actions}
+      <BulkSelectOverlay task={task} />
     </article>
   );
 }

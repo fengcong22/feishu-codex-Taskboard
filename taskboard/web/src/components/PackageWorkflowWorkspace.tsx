@@ -29,6 +29,7 @@ import type {
 import { TaskCard } from "./TaskCard";
 import { PackageWorkflowControls } from "./PackageWorkflowControls";
 import { PackageWorkflowCardActions } from "./PackageWorkflowCardActions";
+import { BulkSelectAll, BulkSelectOverlay, useBulkTaskSelection } from "./BulkTaskSelection";
 import {
   matchesTaskFilters as matchFilters,
   matchesTaskSearch,
@@ -119,6 +120,7 @@ function errorText(error: unknown) {
 
 export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
   const { text, language } = useTaskboardI18n();
+  const bulkSelection = useBulkTaskSelection();
   const [packages, setPackages] = useState<FeishuPackageSummary[]>([]);
   // Until the registry arrives every alias looks historical, so a restore
   // warning must wait: telling someone their package is gone would be wrong.
@@ -412,6 +414,9 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
                   <header className="unified-workflow-column-header">
                     <h2>{columnName(stage)}</h2>
                     <span>{projection.groups[stage]?.length ?? 0}</span>
+                    <BulkSelectAll
+                      tasks={(projection.groups[stage] ?? []).map((item) => item.task)}
+                    />
                   </header>
                   <div className="unified-workflow-column-list">
                     {(projection.groups[stage] ?? []).map((item) => {
@@ -506,6 +511,11 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
                   `Archived (${archived.total})`,
                 )}
               </button>
+              {showArchived && bulkSelection?.active && (
+                <BulkSelectAll
+                  tasks={archived.visible.filter((task) => task.source !== "jira")}
+                />
+              )}
               {showArchived && packagesLoaded && choice?.historical && (
                 <p className="package-workflow-archived-note">
                   {text(
@@ -525,6 +535,9 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
               {showArchived &&
                 archived.visible.map((task) => (
                   <div className="package-workflow-archived-row" key={task.id}>
+                    {bulkSelection?.active && task.source !== "jira" && (
+                      <BulkSelectOverlay task={task} />
+                    )}
                     <button
                       type="button"
                       className="package-workflow-archived-open"
