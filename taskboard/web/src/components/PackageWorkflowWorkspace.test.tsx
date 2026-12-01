@@ -11,6 +11,7 @@ import { PackageWorkflowWorkspace } from "./PackageWorkflowWorkspace";
 import * as api from "../api";
 import type { PackageBoardResponse, Task } from "../types";
 import { TaskboardLanguageProvider } from "../i18n";
+import { BulkTaskSelectionProvider } from "./BulkTaskSelection";
 
 vi.mock("../api", () => ({
   listFeishuPackages: vi.fn(),
@@ -374,4 +375,50 @@ it("explains a disabled package instead of letting a restore fail after the clic
   expect(screen.getByText(/该剪辑包当前未启用，恢复会被拒绝/)).toBeTruthy();
   fireEvent.click(restore);
   expect(onRestoreTask).not.toHaveBeenCalled();
+});
+
+it("lets bulk mode select every card in the needs-attention column at once", async () => {
+  const board = response();
+  board.status.tasks[0].state = "needs_attention";
+  board.status.tasks[0].errorCode = "VM_PMO_RUN_TIMEOUT";
+  vi.mocked(api.getPackageWorkflowBoard).mockResolvedValue(board);
+  const setMany = vi.fn();
+  render(
+    <BulkTaskSelectionProvider
+      value={{
+        active: true,
+        selectedIds: new Set(),
+        busy: false,
+        setActive: vi.fn(),
+        toggle: vi.fn(),
+        setMany,
+      }}
+    >
+      <TaskboardLanguageProvider language="zh">
+        <PackageWorkflowWorkspace
+          projectId="project"
+          subjectKey={subjectKey}
+          activePackageAlias="slicing"
+          tasks={tasks}
+          refreshKey={0}
+          presentations={{}}
+          now={Date.now()}
+          availableLabels={[]}
+          currentUser={{ type: "user", id: "user", name: "User", avatarUrl: null }}
+          showCover={false}
+          showBody={false}
+          onOpenTask={vi.fn()}
+          onArchiveTask={vi.fn()}
+          onDeleteTask={vi.fn()}
+          onUpdate={vi.fn()}
+          onCreateLabel={vi.fn()}
+          onOpenConversation={vi.fn()}
+          renderZipBoard={() => null}
+        />
+      </TaskboardLanguageProvider>
+    </BulkTaskSelectionProvider>,
+  );
+  const attention = await screen.findByRole("region", { name: "需要处理" });
+  fireEvent.click(within(attention).getByRole("checkbox", { name: "全选本列" }));
+  expect(setMany).toHaveBeenCalledExactlyOnceWith(["vm-task"], true);
 });

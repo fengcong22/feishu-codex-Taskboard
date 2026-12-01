@@ -265,6 +265,8 @@ Save and enable configuration repairs before rerunning. The operation keeps the 
 
 Permanent deletion retains the original real event identity fingerprint, so replaying that deleted registration remains rejected without replacing its deduplication identity.
 
+The board toolbar's **Select** button turns on bulk selection on the workflow board, package boards (including the Needs attention / Blocked column), the Other issues panel and the archived list. Tick cards or use a column's "All" box, then archive, restore or permanently delete them together. Each bulk action calls the same per-task endpoint as the single-card buttons, one task at a time, so version checks and active execution/upload guards still apply individually; failed tasks stay selected with their reasons summarized. Bulk deletion asks for confirmation and archives unarchived tasks first; bulk archive can be undone. Jira tasks are excluded; switching project or view, or pressing Esc, leaves bulk selection.
+
 ### Unified Feishu subject workflow board
 
 For a Feishu subject, the Base and subject selected in the sidebar are the only scope of the workflow board. Tasks, saved views, stage names, and descriptions from another Base or subject never enter the current page. On first entry, Taskboard creates only the protected `All stages` system view, which lists the available stages in their stable order. It cannot be edited or deleted, and Taskboard does not pre-create business views such as an editing or upload view.

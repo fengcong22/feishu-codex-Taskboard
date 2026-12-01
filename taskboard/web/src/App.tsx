@@ -119,6 +119,12 @@ import {
 } from "./components/TaskEditor";
 import { TaskFilterMenu } from "./components/TaskFilterMenu";
 import {
+  BulkActionBar,
+  BulkSelectionToggle,
+  BulkTaskSelectionProvider,
+  type BulkTaskSelection,
+} from "./components/BulkTaskSelection";
+import {
   PROJECT_BOARD_DISPLAY_SETTINGS_KEY_PREFIX,
   projectBoardDisplaySettingsStorageEntries,
   refreshProjectBoardDisplaySettingsStorage,
@@ -951,6 +957,10 @@ export function App() {
   const [restoringTaskId, setRestoringTaskId] = useState<string | null>(null);
   const [pendingArchivedTaskDelete, setPendingArchivedTaskDelete] = useState<Task | null>(null);
   const [deletingArchivedTaskId, setDeletingArchivedTaskId] = useState<string | null>(null);
+  const [bulkSelectionActive, setBulkSelectionActive] = useState(false);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
+  const [pendingBulkDelete, setPendingBulkDelete] = useState<Task[] | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [newTaskDraft, setNewTaskDraft] = useState<{
     projectId: string;
@@ -3951,6 +3961,174 @@ export function App() {
     }
   }
 
+  useEffect(() => {
+    setBulkSelectionActive(false);
+    setBulkSelectedIds(new Set());
+    setPendingBulkDelete(null);
+  }, [selectedProjectId, boardView]);
+
+  function exitBulkSelection() {
+    setBulkSelectionActive(false);
+    setBulkSelectedIds(new Set());
+    setPendingBulkDelete(null);
+  }
+
+  function bulkFailureMessage(error: unknown): string {
+    if (error instanceof ApiError && error.code === "TASK_EXECUTION_ACTIVE") {
+      return text("仍有待执行或运行中的操作", "an execution is pending or running");
+    }
+    if (error instanceof ApiError && error.code === "ARTIFACT_UPLOAD_ACTIVE") {
+      return text("ZIP 正在排队上传或上传中", "a ZIP upload is queued or running");
+    }
+    if (error instanceof ApiError && error.code === "VERSION_CONFLICT") {
+      return text("已在其他位置更新", "it changed elsewhere");
+    }
+    return errorMessage(error);
+  }
+
+  /**
+   * Runs one request per task, sequentially, so each task keeps its own
+   * server-side guards and a failure never hides the others' results.
+   */
+  async function runBulk(
+    selected: Task[],
+    action: (task: Task) => Promise<void>,
+    labels: { zh: string; en: string },
+  ) {
+    if (bulkProgress || selected.length === 0) return;
+    setActionError(null);
+    setBulkProgress({ done: 0, total: selected.length });
+    const failures: { task: Task; reason: string }[] = [];
+    let succeeded = 0;
+    for (const [index, task] of selected.entries()) {
+      try {
+        await action(task);
+        succeeded += 1;
+        setBulkSelectedIds((current) => {
+          const next = new Set(current);
+          next.delete(task.id);
+          return next;
+        });
+      } catch (error) {
+        failures.push({ task, reason: bulkFailureMessage(error) });
+      }
+      setBulkProgress({ done: index + 1, total: selected.length });
+    }
+    setBulkProgress(null);
+    if (failures.length > 0) {
+      const preview = failures.slice(0, 3)
+        .map(({ task, reason }) => `${task.externalKey ?? task.identifier}: ${reason}`)
+        .join("; ");
+      const more = failures.length > 3
+        ? text(` 等 ${failures.length} 项`, ` and ${failures.length - 3} more`)
+        : "";
+      setActionError(text(
+        `批量${labels.zh}完成 ${succeeded} 项，${failures.length} 项失败（${preview}${more}）。失败的任务仍保持选中。`,
+        `Bulk ${labels.en.toLowerCase()}: ${succeeded} done, ${failures.length} failed (${preview}${more}). Failed tasks stay selected.`,
+      ));
+      if (taskScopeProjectId) void refreshTasks(taskScopeProjectId, { quiet: true });
+    } else {
+      setAnnouncement(text(
+        `已批量${labels.zh} ${succeeded} 项。`,
+        `${labels.en} ${succeeded} task${succeeded === 1 ? "" : "s"}.`,
+      ));
+    }
+  }
+
+  function latestTask(task: Task) {
+    const live = tasksRef.current.find((candidate) => candidate.id === task.id);
+    return live && live.version >= task.version ? live : task;
+  }
+
+  async function bulkArchive(selected: Task[]) {
+    const archivedList: Task[] = [];
+    await runBulk(selected, async (task) => {
+      const archived = await archiveTaskRequest(latestTask(task));
+      archivedList.push(archived);
+      setTasks((current) => current.filter((candidate) => candidate.id !== task.id));
+      setArchivedTasks((current) => sortTasks([
+        ...current.filter((candidate) => candidate.id !== archived.id),
+        archived,
+      ]));
+    }, { zh: "归档", en: "Archived" });
+    if (archivedList.length > 0) {
+      pushUndo(text(
+        `已归档 ${archivedList.length} 个任务。`,
+        `${archivedList.length} task${archivedList.length === 1 ? " was" : "s were"} archived.`,
+      ), async () => {
+        for (const archived of archivedList) {
+          const restored = await restoreTaskRequest(archived);
+          setArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
+          setTasks((current) => sortTasks([
+            ...current.filter((candidate) => candidate.id !== restored.id),
+            restored,
+          ]));
+        }
+      });
+    }
+  }
+
+  async function bulkRestore(selected: Task[]) {
+    await runBulk(selected, async (task) => {
+      const restored = await restoreTaskRequest(task);
+      setArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
+      setTasks((current) => sortTasks([
+        ...current.filter((candidate) => candidate.id !== restored.id),
+        restored,
+      ]));
+    }, { zh: "恢复", en: "Restored" });
+  }
+
+  async function confirmBulkDelete() {
+    const selected = pendingBulkDelete;
+    if (!selected) return;
+    await runBulk(selected, async (task) => {
+      const archived = task.archivedAt === null
+        ? await archiveTaskRequest(latestTask(task))
+        : task;
+      if (task.archivedAt === null) {
+        setTasks((current) => current.filter((candidate) => candidate.id !== task.id));
+        setArchivedTasks((current) => sortTasks([
+          ...current.filter((candidate) => candidate.id !== archived.id),
+          archived,
+        ]));
+      }
+      await deleteArchivedTaskRequest(archived);
+      setArchivedTasks((current) => current.filter((candidate) => candidate.id !== archived.id));
+    }, { zh: "永久删除", en: "Deleted" });
+    setPendingBulkDelete(null);
+  }
+
+  const bulkSelectionValue: BulkTaskSelection = {
+    active: bulkSelectionActive,
+    selectedIds: bulkSelectedIds,
+    busy: bulkProgress !== null,
+    setActive: (active) => {
+      if (active) setBulkSelectionActive(true);
+      else exitBulkSelection();
+    },
+    toggle: (taskId) => setBulkSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    }),
+    setMany: (taskIds, selected) => setBulkSelectedIds((current) => {
+      const next = new Set(current);
+      for (const taskId of taskIds) {
+        if (selected) next.add(taskId);
+        else next.delete(taskId);
+      }
+      return next;
+    }),
+  };
+  const bulkSelectedTasks = bulkSelectionActive
+    ? [...tasks, ...archivedTasks].filter((task, index, list) => (
+      bulkSelectedIds.has(task.id)
+      && list.findIndex((candidate) => candidate.id === task.id) === index
+    ))
+    : [];
+
   async function copyText(content: string, message: string) {
     try {
       await navigator.clipboard.writeText(content);
@@ -4719,6 +4897,7 @@ export function App() {
         title={text("左右拖动调整宽度；方向键微调，Home / End 调至最窄 / 最宽", "Drag to resize; arrow keys adjust, Home / End select minimum / maximum width")}
         {...sidebarLayout.splitterProps}
       />}
+      <BulkTaskSelectionProvider value={bulkSelectionValue}>
       <main className="workspace">
         <header className="workspace-header">
           <div className="workspace-title">
@@ -5071,6 +5250,7 @@ export function App() {
                 </div>
               </div>
             )}
+            {boardView === "issues" && <BulkSelectionToggle />}
             <TaskFilterMenu
               tasks={tasks}
               search={search}
@@ -5590,7 +5770,83 @@ export function App() {
             )}
           </div>
         )}
+        {bulkSelectionActive && (
+          <BulkActionBar
+            tasks={bulkSelectedTasks}
+            busy={bulkProgress !== null}
+            progress={bulkProgress}
+            onArchive={(selected) => void bulkArchive(selected)}
+            onRestore={(selected) => void bulkRestore(selected)}
+            onDelete={(selected) => {
+              setActionError(null);
+              setPendingBulkDelete(selected);
+            }}
+            onClear={() => setBulkSelectedIds(new Set())}
+            onExit={exitBulkSelection}
+          />
+        )}
       </main>
+      </BulkTaskSelectionProvider>
+
+      {pendingBulkDelete && (
+        <div
+          className="delete-backdrop"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget && !bulkProgress) setPendingBulkDelete(null);
+          }}
+        >
+          <div
+            className="delete-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="bulk-task-delete-title"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !bulkProgress) setPendingBulkDelete(null);
+            }}
+          >
+            <h2 id="bulk-task-delete-title">{text(
+              `永久删除选中的 ${pendingBulkDelete.length} 个任务？`,
+              `Permanently delete ${pendingBulkDelete.length} selected task${pendingBulkDelete.length === 1 ? "" : "s"}?`,
+            )}</h2>
+            <p>{text(
+              "未归档的任务会先归档再删除。任务、评论以及 Taskboard 保存的附件和 ZIP 副本将被永久删除，此操作无法撤销。工作区源文件和已上传的文件会保留；仍在执行或上传中的任务会被跳过。",
+              "Unarchived tasks are archived first. Tasks, comments, and attachment and ZIP copies stored by Taskboard will be permanently deleted. This cannot be undone. Workspace source files and uploaded files are kept; tasks still executing or uploading are skipped.",
+            )}</p>
+            <ul className="bulk-delete-preview">
+              {pendingBulkDelete.slice(0, 6).map((task) => (
+                <li key={task.id}>{task.externalKey ?? task.identifier} · {task.title}</li>
+              ))}
+              {pendingBulkDelete.length > 6 && (
+                <li>{text(`…另有 ${pendingBulkDelete.length - 6} 个`, `…and ${pendingBulkDelete.length - 6} more`)}</li>
+              )}
+            </ul>
+            {actionErrorText && <p className="project-dialog-error" role="alert">{actionErrorText}</p>}
+            {bulkProgress && (
+              <p role="status">{text(`正在删除 ${bulkProgress.done}/${bulkProgress.total}`, `Deleting ${bulkProgress.done}/${bulkProgress.total}`)}</p>
+            )}
+            <div>
+              <button
+                className="button secondary"
+                type="button"
+                disabled={bulkProgress !== null}
+                onClick={() => setPendingBulkDelete(null)}
+              >
+                {text("取消", "Cancel")}
+              </button>
+              <button
+                className="button danger"
+                type="button"
+                disabled={bulkProgress !== null}
+                onClick={() => void confirmBulkDelete()}
+              >
+                {bulkProgress
+                  ? text("删除中…", "Deleting…")
+                  : text("永久删除", "Delete permanently")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {projectContextMenu && (
         <div

@@ -4,6 +4,7 @@ import type { ActorIdentity, Task, TaskDraft, TaskStatus } from "../types";
 import { useTaskboardI18n } from "../i18n";
 import type { TaskCardPresentation, TaskConversationItem } from "../taskConversations";
 import { TaskCard } from "./TaskCard";
+import { BulkSelectAll } from "./BulkTaskSelection";
 import { PlusIcon, StatusIcon } from "./SemanticIcons";
 
 export const STATUS_DETAILS: Record<
@@ -159,6 +160,7 @@ export function BoardColumn({
             {label}{tasks.length > 0 ? ` ${tasks.length}` : ""}
           </h2>
         </div>
+        <BulkSelectAll tasks={tasks} />
         {createEnabled && status !== "queued" && (
           <div className="column-actions">
             <button

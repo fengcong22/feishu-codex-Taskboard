@@ -29,6 +29,7 @@ import { useTaskboardI18n } from "../i18n";
 import { LinearIcon, type LinearIconName } from "./LinearIcon";
 import { TaskCard } from "./TaskCard";
 import { PackageWorkflowCardActions } from "./PackageWorkflowCardActions";
+import { BulkSelectAll } from "./BulkTaskSelection";
 // The drop helpers are runtime-independent so they can be shared with focused node tests.
 // @ts-expect-error The helper's structural contract is covered by node tests.
 import { canDropUnifiedWorkflowTask, hasUnifiedWorkflowDragType } from "../unifiedWorkflowDropGuard.mjs";
@@ -434,6 +435,7 @@ function UnifiedWorkflowColumn({
             </p>
           )}
         </div>
+        <BulkSelectAll tasks={items.map((item) => item.task)} />
         {definition.upload && <span className="unified-workflow-read-only-label">{text("只读", "Read-only")}</span>}
       </header>
 
