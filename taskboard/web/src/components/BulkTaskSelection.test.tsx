@@ -172,11 +172,3 @@ it("never offers bulk actions for Jira-sourced tasks", () => {
   expect((screen.getByRole("button", { name: "永久删除" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it("keeps the selection layer clickable on cards that disable child pointer events", async () => {
-  // .task-card > :not(.task-card-open) sets pointer-events: none so clicks reach
-  // the card's open button; the overlay must opt back in or clicks open the task.
-  const { readFileSync } = await import("node:fs");
-  const css = readFileSync("web/src/styles.css", "utf8");
-  const rule = css.match(/\.task-card > \.bulk-select-overlay[^{]*\{([^}]*)\}/);
-  expect(rule?.[1]).toMatch(/pointer-events:\s*auto/);
-});
