@@ -16493,6 +16493,9 @@ body:has(.feishu-configuration-stack) .ai-chat-launcher {
 .package-workflow-archived .bulk-select-all { margin: 0 0 4px; }
 .task-card > .bulk-select-overlay, .bulk-select-overlay {
   position: absolute;
+  /* Cards disable pointer events on their children so clicks reach
+     .task-card-open; the selection layer must take the click instead. */
+  pointer-events: auto;
   z-index: 6;
   inset: 0;
   display: flex;
