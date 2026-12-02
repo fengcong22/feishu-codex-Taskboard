@@ -1391,6 +1391,37 @@ test("phased runs stay serial even when the package allows wider concurrency", a
   assert.deepEqual(fixture.starts.map((entry) => entry.taskId), ["task-1"]);
 });
 
+test("edit package phased runs use the package concurrency instead of staying serial", async () => {
+  const fixture = createFixture({
+    packages: {
+      "Auto-cut-copyA": {
+        maxConcurrent: 2,
+        workflowTemplate: { id: "document_edit_zip", version: 1 },
+      },
+    },
+  });
+  fixture.tasks.set("task-1", task("task-1"));
+  fixture.tasks.set("task-2", task("task-2"));
+  fixture.tasks.set("task-3", task("task-3"));
+  const phased = { ...metadata("Auto-cut-copyA"), stageId: "initial" };
+
+  const first = await fixture.coordinator.schedule(fixture.tasks.get("task-1"), phased, "manual");
+  const second = await fixture.coordinator.schedule(fixture.tasks.get("task-2"), phased, "manual");
+  const third = await fixture.coordinator.schedule(fixture.tasks.get("task-3"), phased, "manual");
+
+  assert.equal(first.execution.state, "running");
+  assert.equal(second.execution.state, "running");
+  assert.equal(third.execution.state, "queued");
+  assert.equal(fixture.scheduler.snapshot().pending[0].maxConcurrent, 2);
+  assert.equal(fixture.scheduler.snapshot().pending[0].fixedMaxConcurrent, false);
+  assert.deepEqual(fixture.starts.map((entry) => entry.taskId), ["task-1", "task-2"]);
+
+  await fixture.coordinator.wake("Auto-cut-copyA");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fixture.database.getFeishuExecution("task-3").state, "queued");
+  assert.deepEqual(fixture.starts.map((entry) => entry.taskId), ["task-1", "task-2"]);
+});
+
 test("package snapshots retain new resource locks while legacy origins retain their old locks", async () => {
   const snapshotFixture = createFixture({
     packages: { "Auto-cut-copyA": { maxConcurrent: 1, resourceGroups: ["changed-live-package"] } },

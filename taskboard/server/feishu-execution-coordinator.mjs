@@ -86,6 +86,23 @@ export function createFeishuExecutionCoordinator({
     return metadata;
   }
 
+  // Phased runs of the edit package (draft ZIP / review rounds) may share the
+  // machine: the package's own maxConcurrent decides how many run at once.  The
+  // other phased workflows stay pinned to one so their hand-offs keep a single
+  // in-flight run per package.
+  const PARALLEL_PHASED_WORKFLOW_TEMPLATE = "document_edit_zip";
+
+  function concurrencyFor(metadata, packageConfig) {
+    const configured = Number.isSafeInteger(packageConfig?.maxConcurrent) && packageConfig.maxConcurrent > 0
+      ? packageConfig.maxConcurrent
+      : 1;
+    if (typeof metadata?.stageId !== "string") return { maxConcurrent: configured, fixed: false };
+    if (packageConfig?.workflowTemplate?.id === PARALLEL_PHASED_WORKFLOW_TEMPLATE) {
+      return { maxConcurrent: configured, fixed: false };
+    }
+    return { maxConcurrent: 1, fixed: true };
+  }
+
   async function packageFor(alias) {
     if (!alias) return null;
     if (typeof packageStore.get === "function") return packageStore.get(alias);
@@ -432,15 +449,12 @@ export function createFeishuExecutionCoordinator({
     const packageSnapshot = typeof database.getFeishuTaskPackageSnapshot === "function"
       ? database.getFeishuTaskPackageSnapshot(entry.task.id)
       : null;
+    const limit = concurrencyFor(entry.metadata, packageConfig);
     const request = {
       requestId: entry.task.id,
       concurrencyGroup: `autocut:${alias}`,
-      maxConcurrent: typeof entry.metadata?.stageId === "string"
-        ? 1
-        : Number.isSafeInteger(packageConfig.maxConcurrent) && packageConfig.maxConcurrent > 0
-          ? packageConfig.maxConcurrent
-          : 1,
-      fixedMaxConcurrent: typeof entry.metadata?.stageId === "string",
+      maxConcurrent: limit.maxConcurrent,
+      fixedMaxConcurrent: limit.fixed,
       resourceGroups: Array.isArray(packageSnapshot?.resourceGroups)
         ? packageSnapshot.resourceGroups
         : Array.isArray(entry.metadata.resourceGroups) ? entry.metadata.resourceGroups : [],
@@ -648,7 +662,7 @@ export function createFeishuExecutionCoordinator({
       if (config?.maxConcurrent && typeof scheduler.setConcurrencyLimit === "function") {
         scheduler.setConcurrencyLimit(
           `autocut:${alias}`,
-          typeof entry.metadata?.stageId === "string" ? 1 : config.maxConcurrent,
+          concurrencyFor(entry.metadata, config).maxConcurrent,
         );
       }
       if (entry.leasePending) continue;
