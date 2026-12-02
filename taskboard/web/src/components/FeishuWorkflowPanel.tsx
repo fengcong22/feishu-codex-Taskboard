@@ -36,6 +36,7 @@ import {
 } from "../feishuWorkflow";
 import { ApiError, exportFeishuSubjectWorkflowShare, importFeishuSubjectWorkflowShare, enableFeishuPackageWorkflowDraft, getFeishuPackageWorkflowDraft, saveFeishuPackageWorkflowDraft, listFeishuPackages, refreshFeishuBaseFields } from "../api";
 import { packageDisplayName } from "../feishuPackageDisplay";
+import { describeDeliveryIssue, firstDeliveryActivationIssue } from "../feishuDeliveryIssues";
 import { RefreshIcon } from "./SemanticIcons";
 import { useFeishuConfigurationLayout } from "./useFeishuConfigurationLayout";
 import { FeishuVmPmoWorkflowEditor, type VmPmoDraftCache } from "./FeishuVmPmoWorkflowEditor";
@@ -264,6 +265,10 @@ function profileErrorMessage(error: unknown, action: "read" | "save" | "enable" 
   }
   const safeCode = error instanceof ApiError && /^[A-Z][A-Z0-9_]{0,63}$/u.test(error.code)
     ? `（${error.code}）` : "";
+  const detailsPath = error instanceof ApiError && error.details && typeof error.details === "object"
+    ? (error.details as { path?: unknown }).path : undefined;
+  const described = error instanceof ApiError ? describeDeliveryIssue(error.code, detailsPath) : null;
+  if (described) return `${actionLabel}流程草稿失败${safeCode}：${described}。输入已保留，请修改后重试。`;
   return `${actionLabel}流程草稿失败${safeCode}。输入已保留，请检查配置后重试。`;
 }
 
@@ -862,6 +867,14 @@ export function FeishuWorkflowPanel({
     subjectForm?.delivery?.rootPath,
     configuredCourseNamingField,
   );
+  const deliveryActivationIssue = useMemo(() => (subjectForm?.delivery
+    ? firstDeliveryActivationIssue(subjectForm.delivery, {
+      fields: triggerFields,
+      stages: subjectForm.stages,
+      uploadEnabled: !configuredUpload || !("enabled" in configuredUpload) || configuredUpload.enabled !== false,
+      namingField: uniqueMetadataField(triggerFields, subjectForm.namingFieldId),
+    })
+    : null), [subjectForm, triggerFields, configuredUpload]);
   const configuredWritebackPreview = subjectForm?.delivery
     ? deliveryWritebackPreview(subjectForm.delivery, triggerFields, configuredCourseNamingField)
     : [];
@@ -979,6 +992,8 @@ export function FeishuWorkflowPanel({
                       ? namingFieldTypeWarning
                     : courseNamingBindingWarning
                       ? courseNamingBindingWarning
+                    : deliveryActivationIssue
+                      ? deliveryActivationIssue
                     : undefined;
   const selectedTriggerField = subjectForm
     ? triggerFields.find((field) => field.fieldId === subjectForm.triggerFieldId)
