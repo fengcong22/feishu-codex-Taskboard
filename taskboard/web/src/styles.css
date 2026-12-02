@@ -548,8 +548,8 @@ kbd {
 
 .feishu-base-nav {
   display: flex;
+  flex: 1 1 auto;
   min-height: 124px;
-  max-height: min(50vh, 430px);
   flex-direction: column;
   margin-top: 18px;
   overflow: hidden;
@@ -623,6 +623,7 @@ kbd {
 }
 
 .feishu-base-nav-tree {
+  flex: 1 1 auto;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
@@ -880,8 +881,8 @@ kbd {
 }
 
 .nav-spacer {
-  flex: 1;
-  min-height: 20px;
+  flex: 0 0 auto;
+  min-height: 0;
 }
 
 .nav-footer {
