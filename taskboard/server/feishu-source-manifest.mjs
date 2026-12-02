@@ -65,10 +65,29 @@ function validateUrl(value) {
   return canonicalUrl;
 }
 
-function normalizeSource(value, name, { allowBase = true, record = null } = {}) {
+const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|\/)/u;
+
+function absolutePath(value, name) {
+  const result = text(value, name, { max: 1024 });
+  if (!ABSOLUTE_PATH.test(result)) throw error(`${name} must be an absolute path`);
+  return result;
+}
+
+function normalizeSource(value, name, { allowBase = true, allowFolder = false, record = null } = {}) {
   const source = object(value, name);
-  assertAllowed(source, new Set(["kind", "anchor_text", "field_id", "base_token", "table_id", "record_id"]), name);
+  assertAllowed(source, new Set(["kind", "anchor_text", "field_id", "base_token", "table_id", "record_id",
+    ...(allowFolder ? ["root_id", "root_path", "resolved_path"] : [])]), name);
   const kind = text(source.kind, `${name}.kind`, { max: 64 });
+  if (kind === "folder" && allowFolder) {
+    assertAllowed(source, new Set(["kind", "field_id", "root_id", "root_path", "resolved_path"]), name);
+    return {
+      kind,
+      field_id: id(source.field_id, `${name}.field_id`),
+      root_id: id(source.root_id, `${name}.root_id`),
+      root_path: absolutePath(source.root_path, `${name}.root_path`),
+      resolved_path: absolutePath(source.resolved_path, `${name}.resolved_path`),
+    };
+  }
   if (kind === "docx_section") {
     return { kind, anchor_text: text(source.anchor_text, `${name}.anchor_text`, { max: 512 }) };
   }
@@ -187,7 +206,8 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
       url: validateUrl(document.url),
     },
     sources: {
-      video: normalizeSource(sources.video, "sources.video", { record }),
+      // Only an autoedit manifest may name a source folder; Lite keeps its two kinds.
+      video: normalizeSource(sources.video, "sources.video", { record, allowFolder: packageOptionsAllowed }),
       review: normalizeSource(sources.review, "sources.review", { allowBase: false }),
       audio: null,
     },

@@ -1,4 +1,8 @@
-import { CONTROLLED_CONTEXT_FIELDS, normalizeOptionalCourseName } from "./feishu-controlled-context.mjs";
+import {
+  CONTROLLED_CONTEXT_FIELDS,
+  normalizeOptionalCourseName,
+  normalizeOptionalSourceFolder,
+} from "./feishu-controlled-context.mjs";
 
 function fail(code, message, status = 502) {
   const error = new Error(message);
@@ -88,10 +92,15 @@ export async function readCurrentControlledContext({ bridgeUrl, bridgeSecret, or
   if (courseName === null) {
     throw fail("CONTROLLED_CONTEXT_INVALID", "Feishu Bridge returned an invalid course name", 400);
   }
+  const sourceFolderValue = normalizeOptionalSourceFolder(context.sourceFolderValue);
+  if (sourceFolderValue === null) {
+    throw fail("CONTROLLED_CONTEXT_INVALID", "Feishu Bridge returned an invalid source folder", 400);
+  }
   return {
     documentLinks: links.map((link) => link.trim()),
     namingDisplayValue: context.namingDisplayValue,
     namingValueUnique: context.namingValueUnique,
     ...(courseName === undefined ? {} : { courseName }),
+    ...(sourceFolderValue === undefined ? {} : { sourceFolderValue }),
   };
 }

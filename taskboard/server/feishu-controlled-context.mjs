@@ -3,6 +3,7 @@ export const CONTROLLED_CONTEXT_FIELDS = Object.freeze([
   "namingDisplayValue",
   "namingValueUnique",
   "courseName",
+  "sourceFolderValue",
 ]);
 
 const INVALID_COURSE_NAME_CHARACTER = /[<>:"/\\|?*\p{Cc}]/u;
@@ -25,4 +26,16 @@ export function isSafeCourseName(value) {
 export function normalizeOptionalCourseName(value) {
   if (value === undefined || value === "") return undefined;
   return isSafeCourseName(value) ? value : null;
+}
+
+/**
+ * The lesson's source folder as typed in the PMO field: opaque text, never resolved here (the run
+ * inputs check it against the subject's source roots). Absent or empty means not given; null means
+ * invalid.
+ */
+export function normalizeOptionalSourceFolder(value) {
+  if (value === undefined || value === "") return undefined;
+  if (typeof value !== "string" || value.length > 1024 || value.includes("\0")) return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
 }

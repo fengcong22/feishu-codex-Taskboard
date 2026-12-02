@@ -35,6 +35,17 @@ function configuredFieldValue(fields, descriptor) {
   return undefined;
 }
 
+/** A text field's value as one string: segments joined without separators (a path may be split). */
+function sourceFolderText(value) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) {
+    return value.map((entry) => (typeof entry === "string" ? entry
+      : entry && typeof entry.text === "string" ? entry.text : "")).join("").trim();
+  }
+  return "";
+}
+
 function collectDocumentLinks(value, result = []) {
   if (typeof value === "string") {
     const trimmed = value.trim();
@@ -374,6 +385,13 @@ export function createFeishuControlledContextReader({ client, searchNaming = nul
         namingValueUnique = false;
       }
     }
+    // Only a subject that configured the source folder field carries the key, so older
+    // controlled contexts (and their duplicate-event comparison) stay unchanged.
+    const folderField = table?.packageOptions?.sourceFolderField;
+    if (folderField?.fieldId) {
+      return { documentLinks, namingDisplayValue, namingValueUnique, courseName,
+        sourceFolderValue: sourceFolderText(configuredFieldValue(fields, folderField)) };
+    }
     return { documentLinks, namingDisplayValue, namingValueUnique, courseName };
   }
   return Object.freeze({ readControlledRecordContext: read, read });
@@ -394,6 +412,7 @@ export async function readControlledRecordContext(reader, table, identity = {}) 
     namingDisplayValue: typeof input.namingDisplayValue === "string" ? input.namingDisplayValue : "",
     namingValueUnique: input.namingValueUnique === true,
     courseName: typeof input.courseName === "string" ? input.courseName : "",
+    ...(typeof input.sourceFolderValue === "string" ? { sourceFolderValue: input.sourceFolderValue } : {}),
   };
 }
 

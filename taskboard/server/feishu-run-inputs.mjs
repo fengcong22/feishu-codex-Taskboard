@@ -1,7 +1,7 @@
 import { mkdir, realpath, stat, writeFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { assertPackageWorkflowExecutable } from "../shared/feishu-package-workflow.mjs";
-import { isEditPackageTemplate, manifestPackageOptions } from "../shared/feishu-package-options.mjs";
+import { isEditPackageTemplate, manifestPackageOptions, sourceFolderOptions } from "../shared/feishu-package-options.mjs";
 
 import {
   createSourceManifest,
@@ -95,10 +95,54 @@ function sourceToManifest(source, name) {
 function packageOptionsFor(workflowTemplate, subjectVersion) {
   if (!isEditPackageTemplate(workflowTemplate)) return undefined;
   try {
-    return manifestPackageOptions(subjectVersion?.packageOptions);
+    return manifestPackageOptions(subjectVersion?.packageOptions, { subjectName: subjectVersion?.tableName });
   } catch {
     throw fail("AUTOCUT_PACKAGE_OPTIONS_MISSING", "The subject version has no complete package options for this package");
   }
+}
+
+/**
+ * The run's video source. A document_edit_zip subject that configured the source folder field uses
+ * the lesson's folder when the record gives one; otherwise (or for other templates) the stage's
+ * configured source, unchanged. The folder's real path (links and junctions expanded) must lie
+ * strictly inside one configured source root; autoedit checks it again on its side.
+ */
+export async function videoSourceFor({ workflowTemplate, subjectVersion, stage, controlledContext }) {
+  const fallback = () => sourceToManifest(stage.videoSource ?? stage.video_source, "videoSource");
+  if (!isEditPackageTemplate(workflowTemplate)) return fallback();
+  const raw = controlledContext?.sourceFolderValue;
+  const value = typeof raw === "string" ? raw.trim().replace(/^"(.*)"$/u, "$1").trim() : "";
+  const configured = sourceFolderOptions(subjectVersion?.packageOptions);
+  if (!value) return fallback();
+  if (!configured) {
+    if (subjectVersion?.packageOptions?.sourceFolderField) {
+      throw fail("source_folder_not_configured", "The subject has no source roots configured");
+    }
+    return fallback();
+  }
+  if (!path.isAbsolute(value)) throw fail("source_folder_missing", "The source folder must be a full path");
+  let real;
+  try {
+    real = await realpath(value);
+    if (!(await stat(real)).isDirectory()) throw new Error("not a directory");
+  } catch {
+    throw fail("source_folder_missing", "The source folder does not exist or is not a folder");
+  }
+  for (const root of configured.roots) {
+    let rootReal;
+    try { rootReal = await realpath(root.path); } catch { continue; }
+    const relative = path.relative(rootReal, real);
+    if (relative !== "" && !path.isAbsolute(relative) && relative.split(/[\\/]/u)[0] !== "..") {
+      return {
+        kind: "folder",
+        field_id: configured.field.fieldId,
+        root_id: root.id,
+        root_path: root.path,
+        resolved_path: real,
+      };
+    }
+  }
+  throw fail("source_folder_outside_root", "The source folder is not inside any configured source root");
 }
 
 function stageFor(origin, subjectVersion) {
@@ -226,7 +270,7 @@ export async function prepareFeishuRunInputs({
       url: links[0],
     },
     sources: {
-      video: sourceToManifest(stage.videoSource ?? stage.video_source, "videoSource"),
+      video: await videoSourceFor({ workflowTemplate, subjectVersion, stage, controlledContext }),
       review: sourceToManifest(stage.reviewSource ?? stage.review_source, "reviewSource"),
       audio: (() => {
         const audio = stage.audio;

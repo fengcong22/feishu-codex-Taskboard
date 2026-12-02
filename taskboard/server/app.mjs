@@ -58,7 +58,11 @@ import { ArtifactServiceError, createArtifactService } from "./artifact-service.
 import { createArtifactUploadWorker } from "./upload-worker.mjs";
 import { createFeishuWritebackWorker } from "./feishu-writeback-worker.mjs";
 import { readCurrentControlledContext } from "./feishu-controlled-context-client.mjs";
-import { CONTROLLED_CONTEXT_FIELDS, normalizeOptionalCourseName } from "./feishu-controlled-context.mjs";
+import {
+  CONTROLLED_CONTEXT_FIELDS,
+  normalizeOptionalCourseName,
+  normalizeOptionalSourceFolder,
+} from "./feishu-controlled-context.mjs";
 import { createFeishuDeliveryStore } from "./feishu-delivery-store.mjs";
 import { deriveStageDestination, previewCoursePath } from "./feishu-course-path.mjs";
 import { createWindowsCoursePathResolver } from "./feishu-course-path-resolver.mjs";
@@ -1920,8 +1924,18 @@ function parseFeishuStageRegistrationBody(body) {
     namingDisplayValue: namingDisplayValue ?? "",
     namingValueUnique: body.controlledContext.namingValueUnique,
     ...(courseName === undefined ? {} : { courseName }),
+    ...controlledSourceFolder(body.controlledContext),
   };
   return { event, binding, controlledContext };
+}
+
+/** The optional source folder text from a controlled context: `{}` when absent, never resolved here. */
+function controlledSourceFolder(context) {
+  const sourceFolderValue = normalizeOptionalSourceFolder(context.sourceFolderValue);
+  if (sourceFolderValue === null) {
+    throw new ApiError(400, "INVALID_FIELD", "controlledContext.sourceFolderValue is invalid");
+  }
+  return sourceFolderValue === undefined ? {} : { sourceFolderValue };
 }
 
 function parseFeishuDirectoryOperationBody(body) {
@@ -1993,6 +2007,7 @@ function parseFeishuDirectoryOperationBody(body) {
       namingDisplayValue: namingDisplayValue ?? "",
       namingValueUnique: body.controlledContext.namingValueUnique,
       courseName,
+      ...controlledSourceFolder(body.controlledContext),
     },
   };
 }

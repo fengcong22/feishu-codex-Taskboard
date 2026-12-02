@@ -2849,7 +2849,7 @@ for (const edit of [true, false]) {
       const [{ run, manifest }] = manifests;
       if (edit) {
         assert.deepEqual(manifest.package_options, {
-          self_edit: true, default_sfx: false, bgm: true, preset: "english-dub",
+          self_edit: true, default_sfx: false, bgm: true, preset: "english-dub", subject_name: "数学",
         });
       } else {
         assert.equal(Object.hasOwn(manifest, "package_options"), false);

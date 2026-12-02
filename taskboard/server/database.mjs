@@ -13,7 +13,11 @@ import {
 import { DEFAULT_LABEL_NAMES, JIRA_PROJECT_ID } from "../shared/domain.mjs";
 import { UNIFIED_WORKFLOW_STAGES } from "../shared/unified-workflow-stages.mjs";
 import { originFingerprint, registrationFingerprint } from "./feishu-deleted-event.mjs";
-import { CONTROLLED_CONTEXT_FIELDS, normalizeOptionalCourseName } from "./feishu-controlled-context.mjs";
+import {
+  CONTROLLED_CONTEXT_FIELDS,
+  normalizeOptionalCourseName,
+  normalizeOptionalSourceFolder,
+} from "./feishu-controlled-context.mjs";
 import { feishuTaskDisplayTitle } from "./feishu-task-title.mjs";
 import { normalizePackageWorkflowTemplate, workflowTemplatesEqual } from "../shared/feishu-package-workflow.mjs";
 
@@ -485,16 +489,20 @@ function normalizeFeishuTaskOrigin(value) {
   if (origin.controlledContext !== undefined) {
     const context = origin.controlledContext;
     const courseName = normalizeOptionalCourseName(context.courseName);
+    const sourceFolderValue = normalizeOptionalSourceFolder(context.sourceFolderValue);
     if (Object.keys(context).some((key) => !CONTROLLED_CONTEXT_FIELDS.includes(key))
       || !Array.isArray(context.documentLinks)
       || context.documentLinks.some((link) => typeof link !== "string" || link.length > 2048)
       || typeof context.namingDisplayValue !== "string"
       || typeof context.namingValueUnique !== "boolean"
-      || courseName === null) {
+      || courseName === null
+      || sourceFolderValue === null) {
       throw new ApiError(400, "INVALID_FEISHU_ORIGIN", "Feishu controlled context is invalid");
     }
     if (courseName === undefined) delete context.courseName;
     else context.courseName = courseName;
+    if (sourceFolderValue === undefined) delete context.sourceFolderValue;
+    else context.sourceFolderValue = sourceFolderValue;
   }
   return origin;
 }
