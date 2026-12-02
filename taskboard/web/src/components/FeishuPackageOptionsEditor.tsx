@@ -1,4 +1,4 @@
-import type { FeishuPackageOptions, FeishuPackagePreset } from "../types";
+import type { FeishuFieldMetadata, FeishuPackageOptions, FeishuPackagePreset } from "../types";
 
 /** Switches handed to auto-cut-autoedit (document_edit_zip) through the source manifest. */
 const SWITCHES: Array<{ key: "selfEdit" | "defaultSfx" | "bgm"; label: string; on: string; off: string }> = [
@@ -31,6 +31,41 @@ export const PACKAGE_PRESETS: Array<{ id: FeishuPackagePreset; label: string }> 
 
 export const EMPTY_PACKAGE_OPTIONS: FeishuPackageOptions = { selfEdit: null, defaultSfx: null, bgm: null, preset: null };
 
+const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|\/)/u;
+
+/** A material folder a record names must be a full path inside one of the subject's roots. */
+export function packageOptionsSaveError(options: FeishuPackageOptions | null): string | null {
+  const value = options ?? EMPTY_PACKAGE_OPTIONS;
+  const roots = value.sourceRoots ?? [];
+  if (roots.some((root) => root.path.trim() !== "" && !ABSOLUTE_PATH.test(root.path.trim()))) {
+    return "素材根目录要填完整路径，例如 Z:\\学科实录素材的传输";
+  }
+  if (value.sourceFolderField && roots.every((root) => root.path.trim() === "")) {
+    return "选了素材文件夹字段，还要填至少一个素材根目录";
+  }
+  return null;
+}
+
+/** What is saved and sent to the server: blank root rows are dropped, an unset field is null. */
+export function packageOptionsForSave(options: FeishuPackageOptions): FeishuPackageOptions {
+  const roots = (options.sourceRoots ?? [])
+    .map((root) => ({ id: root.id, path: root.path.trim() }))
+    .filter((root) => root.path !== "");
+  return {
+    ...options,
+    sourceFolderField: options.sourceFolderField ?? null,
+    sourceRoots: roots.length ? roots : null,
+  };
+}
+
+/** A new root's id: `nas-1`, `nas-2` … the first the subject does not use yet. */
+export function nextSourceRootId(roots: Array<{ id: string }>): string {
+  const used = new Set(roots.map((root) => root.id));
+  let n = 1;
+  while (used.has(`nas-${n}`)) n += 1;
+  return `nas-${n}`;
+}
+
 /** The first missing option, phrased for the enable button; null when every option is set. */
 export function packageOptionsIncompleteReason(options: FeishuPackageOptions | null): string | null {
   const value = options ?? EMPTY_PACKAGE_OPTIONS;
@@ -40,12 +75,18 @@ export function packageOptionsIncompleteReason(options: FeishuPackageOptions | n
   return null;
 }
 
-export function FeishuPackageOptionsEditor({ value, disabled, onChange }: {
+export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields = [] }: {
   value: FeishuPackageOptions | null;
   disabled: boolean;
   onChange: (value: FeishuPackageOptions) => void;
+  /** The table's fields: one may hold a lesson's material folder. */
+  fields?: FeishuFieldMetadata[];
 }) {
   const options = value ?? EMPTY_PACKAGE_OPTIONS;
+  const roots = options.sourceRoots ?? [];
+  const configuredField = options.sourceFolderField ?? null;
+  const setRoots = (next: Array<{ id: string; path: string }>) =>
+    onChange({ ...options, sourceRoots: next.length ? next : null });
   return <fieldset className="feishu-config-card feishu-package-options" disabled={disabled}>
     <legend>剪辑包选项</legend>
     <p className="feishu-execution-help">这些选项随每次运行交给剪辑包；启用学科前四项都需要选择。</p>
@@ -70,5 +111,44 @@ export function FeishuPackageOptionsEditor({ value, disabled, onChange }: {
         {PACKAGE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
       </select>
     </label>
+    <div className="feishu-package-option">
+      <label>
+        <span className="feishu-package-option-label">素材文件夹字段</span>
+        <select
+          aria-label="素材文件夹字段"
+          value={configuredField?.fieldId ?? ""}
+          onChange={(event) => {
+            const field = fields.find((item) => item.fieldId === event.target.value);
+            onChange({
+              ...options,
+              sourceFolderField: field ? { fieldId: field.fieldId, fieldName: field.fieldName } : null,
+            });
+          }}
+        >
+          <option value="">不按记录里的素材文件夹取（用素材文档里的视频）</option>
+          {configuredField && !fields.some((field) => field.fieldId === configuredField.fieldId)
+            && <option value={configuredField.fieldId}>{configuredField.fieldName}（已有配置）</option>}
+          {fields.map((field) => <option key={field.fieldId} value={field.fieldId}>{field.fieldName}</option>)}
+        </select>
+      </label>
+      <p className="feishu-execution-help">录屏 + 讲师实拍的课，从这里取这一节课的素材文件夹；留空则按素材文档里的视频剪。</p>
+      <div role="group" aria-label="素材根目录">
+        <span className="feishu-package-option-label">素材根目录</span>
+        <p className="feishu-execution-help">记录里的文件夹必须落在下面某一个根目录里面，否则运行会被拦下。</p>
+        {roots.map((root, index) => <label key={root.id} className="feishu-package-option-choice">
+          <input
+            aria-label={`素材根目录 ${index + 1}`}
+            value={root.path}
+            placeholder="Z:\\学科实录素材的传输"
+            onChange={(event) => setRoots(roots.map((item, k) =>
+              k === index ? { ...item, path: event.target.value } : item))}
+          />
+          <button type="button" aria-label={`删除素材根目录 ${index + 1}`}
+            onClick={() => setRoots(roots.filter((_, k) => k !== index))}>删除</button>
+        </label>)}
+        <button type="button" aria-label="添加素材根目录"
+          onClick={() => setRoots([...roots, { id: nextSourceRootId(roots), path: "" }])}>添加根目录</button>
+      </div>
+    </div>
   </fieldset>;
 }
