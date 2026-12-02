@@ -171,3 +171,4 @@ it("never offers bulk actions for Jira-sourced tasks", () => {
   expect((screen.getByRole("button", { name: "归档" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "永久删除" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
