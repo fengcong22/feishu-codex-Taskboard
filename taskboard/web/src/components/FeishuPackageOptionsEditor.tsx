@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { checkSourceRoot, type SourceRootCheck } from "../api";
 import type { FeishuFieldMetadata, FeishuPackageOptions, FeishuPackagePreset } from "../types";
 
 /** Switches handed to auto-cut-autoedit (document_edit_zip) through the source manifest. */
@@ -33,15 +35,12 @@ export const EMPTY_PACKAGE_OPTIONS: FeishuPackageOptions = { selfEdit: null, def
 
 const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|\/)/u;
 
-/** A material folder a record names must be a full path inside one of the subject's roots. */
+/** With the screen + camera mode on, a folder-name field and at least one full material path. */
 export function packageOptionsSaveError(options: FeishuPackageOptions | null): string | null {
   const value = options ?? EMPTY_PACKAGE_OPTIONS;
   const roots = value.sourceRoots ?? [];
   if (roots.some((root) => root.path.trim() !== "" && !ABSOLUTE_PATH.test(root.path.trim()))) {
-    return "素材根目录要填完整路径，例如 Z:\\学科实录素材的传输";
-  }
-  if (value.sourceFolderField && roots.every((root) => root.path.trim() === "")) {
-    return "选了素材文件夹字段，还要填至少一个素材根目录";
+    return "素材路径要填完整路径，例如 Z:\\学科实录素材的传输";
   }
   return null;
 }
@@ -53,6 +52,7 @@ export function packageOptionsForSave(options: FeishuPackageOptions): FeishuPack
     .filter((root) => root.path !== "");
   return {
     ...options,
+    screenCamera: options.screenCamera === true,
     sourceFolderField: options.sourceFolderField ?? null,
     sourceRoots: roots.length ? roots : null,
   };
@@ -72,6 +72,10 @@ export function packageOptionsIncompleteReason(options: FeishuPackageOptions | n
   const missing = SWITCHES.find((item) => value[item.key] === null);
   if (missing) return `请在剪辑包选项中选择「${missing.label}」开或关`;
   if (value.preset === null) return "请在剪辑包选项中选择剪辑预设";
+  if (value.screenCamera) {
+    if (!value.sourceFolderField) return "录屏 + 实拍模式已打开，请选择素材文件夹命名字段";
+    if (!(value.sourceRoots ?? []).some((root) => root.path.trim() !== "")) return "录屏 + 实拍模式已打开，请填写素材路径";
+  }
   return null;
 }
 
@@ -111,11 +115,26 @@ export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields =
         {PACKAGE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
       </select>
     </label>
-    <div className="feishu-package-option">
+    <div className="feishu-package-option" role="radiogroup" aria-label="录屏 + 实拍模式">
+      <span className="feishu-package-option-label">录屏 + 实拍模式</span>
+      {([true, false] as const).map((enabled) => <label key={String(enabled)} className="feishu-package-option-choice">
+        <input
+          type="radio"
+          name="package-option-screenCamera"
+          aria-label={`录屏 + 实拍模式：${enabled ? "开" : "关"}`}
+          checked={(options.screenCamera === true) === enabled}
+          onChange={() => onChange({ ...options, screenCamera: enabled })}
+        />
+        <span><strong>{enabled ? "开" : "关"}</strong>：{enabled
+          ? "一节课是录屏 + 讲师实拍两路素材，从素材路径下按文件夹名找这节课的素材"
+          : "按素材文档里的视频剪"}</span>
+      </label>)}
+    </div>
+    {options.screenCamera === true && <div className="feishu-package-option">
       <label>
-        <span className="feishu-package-option-label">素材文件夹字段</span>
+        <span className="feishu-package-option-label">素材文件夹命名字段</span>
         <select
-          aria-label="素材文件夹字段"
+          aria-label="素材文件夹命名字段"
           value={configuredField?.fieldId ?? ""}
           onChange={(event) => {
             const field = fields.find((item) => item.fieldId === event.target.value);
@@ -125,30 +144,68 @@ export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields =
             });
           }}
         >
-          <option value="">不按记录里的素材文件夹取（用素材文档里的视频）</option>
+          <option value="">请选择字段</option>
           {configuredField && !fields.some((field) => field.fieldId === configuredField.fieldId)
             && <option value={configuredField.fieldId}>{configuredField.fieldName}（已有配置）</option>}
           {fields.map((field) => <option key={field.fieldId} value={field.fieldId}>{field.fieldName}</option>)}
         </select>
       </label>
-      <p className="feishu-execution-help">录屏 + 讲师实拍的课，从这里取这一节课的素材文件夹；留空则按素材文档里的视频剪。</p>
-      <div role="group" aria-label="素材根目录">
-        <span className="feishu-package-option-label">素材根目录</span>
-        <p className="feishu-execution-help">记录里的文件夹必须落在下面某一个根目录里面，否则运行会被拦下。</p>
-        {roots.map((root, index) => <label key={root.id} className="feishu-package-option-choice">
-          <input
-            aria-label={`素材根目录 ${index + 1}`}
-            value={root.path}
-            placeholder="Z:\\学科实录素材的传输"
-            onChange={(event) => setRoots(roots.map((item, k) =>
-              k === index ? { ...item, path: event.target.value } : item))}
-          />
-          <button type="button" aria-label={`删除素材根目录 ${index + 1}`}
-            onClick={() => setRoots(roots.filter((_, k) => k !== index))}>删除</button>
-        </label>)}
-        <button type="button" aria-label="添加素材根目录"
-          onClick={() => setRoots([...roots, { id: nextSourceRootId(roots), path: "" }])}>添加根目录</button>
+      <p className="feishu-execution-help">这个字段的值是这节课素材文件夹的名字（只写名字，不写路径）。</p>
+      <div role="group" aria-label="素材路径">
+        <span className="feishu-package-option-label">素材路径</span>
+        <p className="feishu-execution-help">填 NAS 上的素材总目录。运行时在这些目录下 3 层以内按文件夹名找这节课的素材，必须正好找到一个。</p>
+        {roots.map((root, index) => <SourceRootRow
+          key={root.id}
+          index={index}
+          path={root.path}
+          onPathChange={(next) => setRoots(roots.map((item, k) => k === index ? { ...item, path: next } : item))}
+          onRemove={() => setRoots(roots.filter((_, k) => k !== index))}
+        />)}
+        <button type="button" aria-label="添加素材路径"
+          onClick={() => setRoots([...roots, { id: nextSourceRootId(roots), path: "" }])}>添加素材路径</button>
       </div>
-    </div>
+    </div>}
   </fieldset>;
+}
+
+/** One material path: typed in by hand, with a button that checks this computer can open it. */
+function SourceRootRow({ index, path, onPathChange, onRemove }: {
+  index: number;
+  path: string;
+  onPathChange: (path: string) => void;
+  onRemove: () => void;
+}) {
+  const [check, setCheck] = useState<{ path: string; state: "checking" | SourceRootCheck | Error } | null>(null);
+  const current = check && check.path === path ? check.state : null;
+  const runCheck = async () => {
+    const target = path;
+    setCheck({ path: target, state: "checking" });
+    try {
+      const result = await checkSourceRoot(target.trim());
+      setCheck({ path: target, state: result });
+    } catch (error) {
+      setCheck({ path: target, state: error instanceof Error ? error : new Error(String(error)) });
+    }
+  };
+  let status: string | null = null;
+  let ok = false;
+  if (current === "checking") status = "正在检测…";
+  else if (current instanceof Error) status = `检测失败：${current.message}`;
+  else if (current) {
+    ok = current.ok;
+    status = current.ok ? `可以访问（下面有 ${current.folders ?? 0} 个文件夹）` : current.message;
+  }
+  return <div className="feishu-package-option-choice">
+    <input
+      aria-label={`素材路径 ${index + 1}`}
+      value={path}
+      placeholder="Z:\学科实录素材的传输"
+      onChange={(event) => onPathChange(event.target.value)}
+    />
+    <button type="button" aria-label={`检测素材路径 ${index + 1}`}
+      disabled={path.trim() === "" || current === "checking"}
+      onClick={() => { void runCheck(); }}>检测连通性</button>
+    <button type="button" aria-label={`删除素材路径 ${index + 1}`} onClick={onRemove}>删除</button>
+    {status && <span role="status" className={ok ? "feishu-execution-help" : "feishu-execution-help feishu-package-inspection-feedback is-error"}>{status}</span>}
+  </div>;
 }

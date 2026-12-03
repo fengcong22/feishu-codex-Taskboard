@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createFeishuControlledContextReader, readControlledRecordContext } from "../src/feishu-record-reader.mjs";
 
 const OPTIONS = { selfEdit: true, defaultSfx: false, bgm: false, preset: "general-medium" };
+const ON = { ...OPTIONS, screenCamera: true };
 
 function readerFor(fields) {
   return createFeishuControlledContextReader({
@@ -26,22 +27,23 @@ test("reads the configured source folder field, joining split text segments", as
   const reader = readerFor({
     fld_folder: [{ type: "text", text: "Z:\\学科实录素材的传输" }, { type: "text", text: "\\高中化学\\侯氏制碱法 " }],
   });
-  const result = await reader.read(table({ ...OPTIONS,
+  const result = await reader.read(table({ ...ON,
     sourceFolderField: { fieldId: "fld_folder", fieldName: "素材文件夹" } }), identity);
   assert.equal(result.sourceFolderValue, "Z:\\学科实录素材的传输\\高中化学\\侯氏制碱法");
-  const normalized = await readControlledRecordContext(reader, table({ ...OPTIONS,
+  const normalized = await readControlledRecordContext(reader, table({ ...ON,
     sourceFolderField: { fieldId: "fld_folder", fieldName: "素材文件夹" } }), identity);
   assert.equal(normalized.sourceFolderValue, result.sourceFolderValue);
 });
 
 test("an empty configured field gives an empty value", async () => {
-  const result = await readerFor({}).read(table({ ...OPTIONS,
+  const result = await readerFor({}).read(table({ ...ON,
     sourceFolderField: { fieldId: "fld_folder", fieldName: "素材文件夹" } }), identity);
   assert.equal(result.sourceFolderValue, "");
 });
 
-test("no source folder key when the subject did not configure the field", async () => {
-  for (const options of [undefined, OPTIONS]) {
+test("no source folder key when the mode is off or the field is not configured", async () => {
+  for (const options of [undefined, OPTIONS, ON,
+    { ...OPTIONS, sourceFolderField: { fieldId: "fld_folder", fieldName: "素材文件夹" } }]) {
     const reader = readerFor({ fld_folder: "Z:\\x" });
     const result = await reader.read(table(options), identity);
     assert.equal(Object.hasOwn(result, "sourceFolderValue"), false);

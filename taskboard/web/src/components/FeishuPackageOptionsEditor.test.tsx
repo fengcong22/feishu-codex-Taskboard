@@ -1,21 +1,27 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_PACKAGE_OPTIONS,
   FeishuPackageOptionsEditor,
   nextSourceRootId,
   packageOptionsForSave,
+  packageOptionsIncompleteReason,
   packageOptionsSaveError,
 } from "./FeishuPackageOptionsEditor";
 import type { FeishuFieldMetadata, FeishuPackageOptions } from "../types";
 
-afterEach(cleanup);
+const checkSourceRoot = vi.fn();
+vi.mock("../api", () => ({ checkSourceRoot: (path: string) => checkSourceRoot(path) }));
+
+afterEach(() => { cleanup(); checkSourceRoot.mockReset(); });
 
 const FIELDS: FeishuFieldMetadata[] = [
   { fieldId: "fld_folder", fieldName: "素材文件夹", type: 1, uiType: "Text", options: [] },
   { fieldId: "fld_name", fieldName: "课程名", type: 1, uiType: "Text", options: [] },
 ];
+const COMPLETE = { selfEdit: true, defaultSfx: false, bgm: false, preset: "general-medium" } as const;
+const ON: FeishuPackageOptions = { ...EMPTY_PACKAGE_OPTIONS, screenCamera: true };
 
 function Harness({ initial = EMPTY_PACKAGE_OPTIONS, fields = FIELDS }: {
   initial?: FeishuPackageOptions;
@@ -25,33 +31,63 @@ function Harness({ initial = EMPTY_PACKAGE_OPTIONS, fields = FIELDS }: {
   return <FeishuPackageOptionsEditor value={value} disabled={false} fields={fields} onChange={setValue} />;
 }
 
-describe("素材文件夹字段", () => {
-  it("记录字段被选中时连同名称一起保存，清空后回到按素材文档取", () => {
+describe("录屏 + 实拍模式开关", () => {
+  it("关着时不显示字段和素材路径，打开后才显示", () => {
     render(<Harness />);
-    const select = screen.getByLabelText("素材文件夹字段") as HTMLSelectElement;
+    expect(screen.queryByLabelText("素材文件夹命名字段")).toBeNull();
+    expect(screen.queryByLabelText("添加素材路径")).toBeNull();
+    fireEvent.click(screen.getByLabelText("录屏 + 实拍模式：开"));
+    expect(screen.getByLabelText("素材文件夹命名字段")).toBeTruthy();
+    expect(screen.getByLabelText("添加素材路径")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("录屏 + 实拍模式：关"));
+    expect(screen.queryByLabelText("素材文件夹命名字段")).toBeNull();
+  });
+});
+
+describe("素材文件夹命名字段", () => {
+  it("可以选中和清空", () => {
+    render(<Harness initial={ON} />);
+    const select = screen.getByLabelText("素材文件夹命名字段") as HTMLSelectElement;
     expect(select.value).toBe("");
     fireEvent.change(select, { target: { value: "fld_folder" } });
-    expect((screen.getByLabelText("素材文件夹字段") as HTMLSelectElement).value).toBe("fld_folder");
+    expect((screen.getByLabelText("素材文件夹命名字段") as HTMLSelectElement).value).toBe("fld_folder");
     fireEvent.change(select, { target: { value: "" } });
-    expect((screen.getByLabelText("素材文件夹字段") as HTMLSelectElement).value).toBe("");
+    expect((screen.getByLabelText("素材文件夹命名字段") as HTMLSelectElement).value).toBe("");
   });
 
   it("已配置但当前表里找不到的字段仍显示为已有配置", () => {
-    render(<Harness initial={{ ...EMPTY_PACKAGE_OPTIONS, sourceFolderField: { fieldId: "gone", fieldName: "旧字段" } }} />);
+    render(<Harness initial={{ ...ON, sourceFolderField: { fieldId: "gone", fieldName: "旧字段" } }} />);
     const option = screen.getByRole("option", { name: "旧字段（已有配置）" });
     expect((option as HTMLOptionElement).selected).toBe(true);
   });
 });
 
-describe("素材根目录", () => {
-  it("添加、填写和删除根目录", () => {
-    render(<Harness />);
-    fireEvent.click(screen.getByLabelText("添加素材根目录"));
-    const input = screen.getByLabelText("素材根目录 1") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "Z:\\学科实录素材的传输" } });
-    expect((screen.getByLabelText("素材根目录 1") as HTMLInputElement).value).toBe("Z:\\学科实录素材的传输");
-    fireEvent.click(screen.getByLabelText("删除素材根目录 1"));
-    expect(screen.queryByLabelText("素材根目录 1")).toBeNull();
+describe("素材路径", () => {
+  it("添加、填写和删除", () => {
+    render(<Harness initial={ON} />);
+    fireEvent.click(screen.getByLabelText("添加素材路径"));
+    const input = screen.getByLabelText("素材路径 1") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Z:/学科实录素材的传输" } });
+    expect((screen.getByLabelText("素材路径 1") as HTMLInputElement).value).toBe("Z:/学科实录素材的传输");
+    fireEvent.click(screen.getByLabelText("删除素材路径 1"));
+    expect(screen.queryByLabelText("素材路径 1")).toBeNull();
+  });
+
+  it("检测连通性显示结果，改了路径后结果清掉", async () => {
+    checkSourceRoot.mockResolvedValueOnce({ ok: true, code: null, message: "可以访问", realPath: "Z:/a", folders: 4 });
+    render(<Harness initial={{ ...ON, sourceRoots: [{ id: "nas-1", path: "Z:/a" }] }} />);
+    fireEvent.click(screen.getByLabelText("检测素材路径 1"));
+    expect(await screen.findByText("可以访问（下面有 4 个文件夹）")).toBeTruthy();
+    expect(checkSourceRoot).toHaveBeenCalledWith("Z:/a");
+    fireEvent.change(screen.getByLabelText("素材路径 1"), { target: { value: "Z:/b" } });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("访问不到时显示原因", async () => {
+    checkSourceRoot.mockResolvedValueOnce({ ok: false, code: "source_root_missing", message: "这台电脑访问不到这个目录", realPath: null, folders: null });
+    render(<Harness initial={{ ...ON, sourceRoots: [{ id: "nas-1", path: "Y:/x" }] }} />);
+    fireEvent.click(screen.getByLabelText("检测素材路径 1"));
+    expect(await screen.findByText("这台电脑访问不到这个目录")).toBeTruthy();
   });
 
   it("新 id 避开已经用过的", () => {
@@ -62,30 +98,30 @@ describe("素材根目录", () => {
 });
 
 describe("保存前的整理与检查", () => {
-  it("空行和空值不上送", () => {
+  it("空行和空值不上送，开关存成布尔值", () => {
     const saved = packageOptionsForSave({
       ...EMPTY_PACKAGE_OPTIONS,
-      sourceFolderField: null,
-      sourceRoots: [{ id: "nas-1", path: "  Z:\\a  " }, { id: "nas-2", path: "   " }],
+      sourceRoots: [{ id: "nas-1", path: "  Z:/a  " }, { id: "nas-2", path: "   " }],
     });
-    expect(saved.sourceRoots).toEqual([{ id: "nas-1", path: "Z:\\a" }]);
+    expect(saved.sourceRoots).toEqual([{ id: "nas-1", path: "Z:/a" }]);
     expect(saved.sourceFolderField).toBeNull();
-    expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, sourceRoots: [{ id: "nas-1", path: "" }] }).sourceRoots)
-      .toBeNull();
+    expect(saved.screenCamera).toBe(false);
+    expect(packageOptionsForSave(ON).screenCamera).toBe(true);
   });
 
-  it("根目录要完整路径；选了字段就要有根目录", () => {
+  it("素材路径要完整路径", () => {
     expect(packageOptionsSaveError(null)).toBeNull();
-    expect(packageOptionsSaveError({ ...EMPTY_PACKAGE_OPTIONS,
+    expect(packageOptionsSaveError({ ...ON, sourceRoots: [{ id: "nas-1", path: "Z:/素材" }] })).toBeNull();
+    expect(packageOptionsSaveError({ ...ON, sourceRoots: [{ id: "nas-1", path: "素材" }] })).toContain("完整路径");
+  });
+
+  it("模式打开后启用前要选字段、填路径", () => {
+    expect(packageOptionsIncompleteReason({ ...COMPLETE })).toBeNull();
+    expect(packageOptionsIncompleteReason({ ...COMPLETE, screenCamera: true })).toContain("命名字段");
+    expect(packageOptionsIncompleteReason({ ...COMPLETE, screenCamera: true,
+      sourceFolderField: { fieldId: "fld_folder", fieldName: "素材文件夹" } })).toContain("素材路径");
+    expect(packageOptionsIncompleteReason({ ...COMPLETE, screenCamera: true,
       sourceFolderField: { fieldId: "fld_folder", fieldName: "素材文件夹" },
-      sourceRoots: [{ id: "nas-1", path: "Z:\\素材" }] })).toBeNull();
-    expect(packageOptionsSaveError({ ...EMPTY_PACKAGE_OPTIONS, sourceRoots: [{ id: "nas-1", path: "素材" }] }))
-      .toContain("完整路径");
-    expect(packageOptionsSaveError({ ...EMPTY_PACKAGE_OPTIONS,
-      sourceFolderField: { fieldId: "fld_folder", fieldName: "素材文件夹" }, sourceRoots: [] }))
-      .toContain("素材根目录");
-    expect(packageOptionsSaveError({ ...EMPTY_PACKAGE_OPTIONS,
-      sourceFolderField: { fieldId: "fld_folder", fieldName: "素材文件夹" }, sourceRoots: [{ id: "nas-1", path: " " }] }))
-      .toContain("素材根目录");
+      sourceRoots: [{ id: "nas-1", path: "Z:/a" }] })).toBeNull();
   });
 });

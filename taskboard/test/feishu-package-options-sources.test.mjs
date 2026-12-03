@@ -30,8 +30,21 @@ test("keeps a source folder field and roots, trimmed", () => {
   assert.deepEqual(result, { ...BASE, sourceFolderField: FIELD, sourceRoots: ROOTS });
 });
 
-test("source settings are never required to enable a subject", () => {
+test("source settings are required to enable a subject only with the screen + camera mode on", () => {
   assert.doesNotThrow(() => normalizePackageOptions({ ...BASE, sourceFolderField: FIELD }, { requireComplete: true }));
+  assert.throws(() => normalizePackageOptions({ ...BASE, screenCamera: true, sourceRoots: ROOTS }, { requireComplete: true }),
+    { code: "PACKAGE_OPTIONS_REQUIRED" });
+  assert.throws(() => normalizePackageOptions({ ...BASE, screenCamera: true, sourceFolderField: FIELD }, { requireComplete: true }),
+    { code: "PACKAGE_OPTIONS_REQUIRED" });
+  assert.doesNotThrow(() => normalizePackageOptions({ ...BASE, screenCamera: true, sourceFolderField: FIELD, sourceRoots: ROOTS },
+    { requireComplete: true }));
+});
+
+test("screenCamera: false and null are dropped, a non-boolean is rejected", () => {
+  assert.deepEqual(normalizePackageOptions({ ...BASE, screenCamera: false }), BASE);
+  assert.deepEqual(normalizePackageOptions({ ...BASE, screenCamera: null }), BASE);
+  assert.equal(normalizePackageOptions({ ...BASE, screenCamera: true }).screenCamera, true);
+  assert.throws(() => normalizePackageOptions({ ...BASE, screenCamera: "yes" }), { code: "INVALID_FIELD" });
 });
 
 test("rejects malformed source settings", () => {
@@ -50,11 +63,11 @@ test("rejects malformed source settings", () => {
   }
 });
 
-test("sourceFolderOptions needs both the field and at least one root", () => {
+test("sourceFolderOptions is null with the mode off, and reports missing halves with it on", () => {
   assert.equal(sourceFolderOptions(BASE), null);
-  assert.equal(sourceFolderOptions({ ...BASE, sourceFolderField: FIELD }), null);
-  assert.equal(sourceFolderOptions({ ...BASE, sourceRoots: ROOTS }), null);
-  assert.deepEqual(sourceFolderOptions({ ...BASE, sourceFolderField: FIELD, sourceRoots: ROOTS }),
+  assert.equal(sourceFolderOptions({ ...BASE, sourceFolderField: FIELD, sourceRoots: ROOTS }), null);
+  assert.deepEqual(sourceFolderOptions({ ...BASE, screenCamera: true }), { field: null, roots: null });
+  assert.deepEqual(sourceFolderOptions({ ...BASE, screenCamera: true, sourceFolderField: FIELD, sourceRoots: ROOTS }),
     { field: FIELD, roots: ROOTS });
 });
 

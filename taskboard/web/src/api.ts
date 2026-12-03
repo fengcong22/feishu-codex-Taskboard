@@ -365,6 +365,22 @@ export async function updateAutomaticExecutionSettings(input: {
   return data.setting;
 }
 
+export interface SourceRootCheck {
+  ok: boolean;
+  code: string | null;
+  message: string;
+  realPath: string | null;
+  folders: number | null;
+}
+
+/** Screen + camera mode: can this computer open a material path? Read-only. */
+export async function checkSourceRoot(path: string): Promise<SourceRootCheck> {
+  const data = await request<{ result: SourceRootCheck }>("/api/local/settings/source-root-check", {
+    method: "POST", headers: { "X-Taskboard-Client": "web" }, body: JSON.stringify({ path }),
+  });
+  return data.result;
+}
+
 const AI_PROVIDERS = "/api/local/settings/ai-providers";
 const localSettingsWrite = (method: string, body: unknown): RequestInit => (
   { method, headers: { "X-Taskboard-Client": "web" }, body: JSON.stringify(body) });

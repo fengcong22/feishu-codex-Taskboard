@@ -10,16 +10,17 @@ export const PACKAGE_OPTION_PRESETS = Object.freeze(["politics-fine", "civics-me
 const SWITCHES = Object.freeze(["selfEdit", "defaultSfx", "bgm"]);
 const KEYS = Object.freeze([...SWITCHES, "preset"]);
 const MANIFEST_KEYS = Object.freeze({ selfEdit: "self_edit", defaultSfx: "default_sfx", bgm: "bgm", preset: "preset" });
-// Optional: the PMO text field holding a lesson's source folder and the NAS roots it must lie in.
-// Not decided yet (2026-12-01), so never required to enable; an absent or null value is dropped
-// so older subject snapshots stay byte-identical.
-const OPTIONAL_KEYS = Object.freeze(["sourceFolderField", "sourceRoots"]);
+// Optional: the screen + camera mode (a lesson is a screen recording and a camera clip, kept on the
+// NAS). `screenCamera: true` turns it on; `sourceFolderField` is the PMO field whose value names the
+// lesson's folder, found under one of `sourceRoots` (absolute folders typed in by hand). An absent
+// or null value is dropped so older subject snapshots stay byte-identical.
+const OPTIONAL_KEYS = Object.freeze(["screenCamera", "sourceFolderField", "sourceRoots"]);
 const FIELD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/u;
 const ROOT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
 const MAX_SOURCE_ROOTS = 16;
 const MAX_SUBJECT_NAME = 180;
 
-function absolutePath(value) {
+export function absoluteSourcePath(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 1024 && !value.includes("\0")
     && (/^[A-Za-z]:[\\/]/u.test(value) || /^\\\\[^\\/]+[\\/][^\\/]+/u.test(value) || value.startsWith("/"));
 }
@@ -46,7 +47,7 @@ function normalizeSourceRoots(value) {
     const where = `${name}[${index}]`;
     const rootPath = typeof root?.path === "string" ? root.path.trim() : root?.path;
     if (!plainObject(root) || Object.keys(root).some((key) => !["id", "path"].includes(key))
-      || typeof root.id !== "string" || !ROOT_ID.test(root.id) || !absolutePath(rootPath)) {
+      || typeof root.id !== "string" || !ROOT_ID.test(root.id) || !absoluteSourcePath(rootPath)) {
       throw new PackageOptionsError("INVALID_FIELD", `${where} must be { id, path } with an absolute path`, where);
     }
     if (ids.has(root.id)) throw new PackageOptionsError("INVALID_FIELD", `${where}.id is repeated`, `${where}.id`);
@@ -95,6 +96,11 @@ export function normalizePackageOptions(value, { requireComplete = false } = {})
     throw new PackageOptionsError("INVALID_FIELD", "packageOptions.preset is not supported", "packageOptions.preset");
   }
   result.preset = preset;
+  const screenCamera = value.screenCamera ?? null;
+  if (screenCamera !== null && typeof screenCamera !== "boolean") {
+    throw new PackageOptionsError("INVALID_FIELD", "packageOptions.screenCamera must be true or false", "packageOptions.screenCamera");
+  }
+  if (screenCamera) result.screenCamera = true;
   const sourceFolderField = normalizeSourceFolderField(value.sourceFolderField);
   if (sourceFolderField) result.sourceFolderField = sourceFolderField;
   const sourceRoots = normalizeSourceRoots(value.sourceRoots);
@@ -103,6 +109,13 @@ export function normalizePackageOptions(value, { requireComplete = false } = {})
     const missing = KEYS.find((key) => result[key] === null);
     if (missing) {
       throw new PackageOptionsError("PACKAGE_OPTIONS_REQUIRED", `packageOptions.${missing} is required before enabling`, `packageOptions.${missing}`);
+    }
+    // The mode is on: a subject must say where the lessons are before it can run.
+    if (result.screenCamera && !result.sourceFolderField) {
+      throw new PackageOptionsError("PACKAGE_OPTIONS_REQUIRED", "packageOptions.sourceFolderField is required for the screen + camera mode", "packageOptions.sourceFolderField");
+    }
+    if (result.screenCamera && !result.sourceRoots) {
+      throw new PackageOptionsError("PACKAGE_OPTIONS_REQUIRED", "packageOptions.sourceRoots is required for the screen + camera mode", "packageOptions.sourceRoots");
     }
   }
   return result;
@@ -118,11 +131,14 @@ export function manifestPackageOptions(packageOptions, { subjectName } = {}) {
   return result;
 }
 
-/** The subject's source folder settings, or null while either half is not configured. */
+/**
+ * The subject's screen + camera settings, or null when the mode is off. With the mode on, `field`
+ * or `roots` may still be null in a draft; a run then stops with `source_folder_not_configured`.
+ */
 export function sourceFolderOptions(packageOptions) {
   const options = normalizePackageOptions(packageOptions ?? {}, { requireComplete: false });
-  if (!options.sourceFolderField || !options.sourceRoots) return null;
-  return { field: options.sourceFolderField, roots: options.sourceRoots };
+  if (!options.screenCamera) return null;
+  return { field: options.sourceFolderField ?? null, roots: options.sourceRoots ?? null };
 }
 
 /** Validate a manifest's `package_options`: exactly the four keys, all set. */
