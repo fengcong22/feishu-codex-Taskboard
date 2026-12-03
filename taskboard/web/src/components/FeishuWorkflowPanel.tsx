@@ -19,6 +19,8 @@ import type {
 } from "../types";
 import {
   audioDraftFromStage,
+  DOCUMENT_WRITEBACK_INPUT,
+  deriveRevisionReviewSources,
   FeishuStageEditor,
   isAttachmentField,
   isSingleSelectField,
@@ -862,6 +864,10 @@ export function FeishuWorkflowPanel({
   const isVmWorkflow = workflowTemplate?.id === "vm_pmo_review_video" && workflowTemplate.version === 1;
   // auto-cut-autoedit takes per-subject package options; other packages never see them.
   const isEditWorkflow = workflowTemplate?.id === "document_edit_zip" && workflowTemplate.version === 1;
+  // The package writes each stage's result under a heading the subject names, and a revision reads
+  // its comments under the previous stage's heading (docs/document-writeback-anchor-design.md).
+  const writebackSupported = isEditWorkflow
+    && Boolean((selectedPackage?.identity?.inputs ?? []).includes(DOCUMENT_WRITEBACK_INPUT));
   const workflowUnknown = Boolean(workflowTemplate && !isVmWorkflow && !isZipWorkflow);
   const visibleSubjects = (base: FeishuBaseCatalog) => base.subjects.filter((subject) => subject.displayEnabled);
   const hiddenSubjects = (base: FeishuBaseCatalog) => base.subjects.filter((subject) => !subject.displayEnabled);
@@ -917,6 +923,16 @@ export function FeishuWorkflowPanel({
         subjectForm.stages?.[stageId]?.trigger.fieldId, subjectForm.stages?.[stageId]?.trigger.optionId,
       ]));
     if (new Set(optionIds).size !== optionIds.length) errors.push("已启用阶段的触发选项不能重复");
+    if (writebackSupported) {
+      const anchor = (stageId: FeishuStageId) => subjectForm.stages?.[stageId]?.documentWriteback?.anchorText?.trim() ?? "";
+      PHASE_IDS.forEach((stageId, index) => {
+        const needed = subjectForm.stages?.[stageId]?.enabled
+          || (index < PHASE_IDS.length - 1 && subjectForm.stages?.[PHASE_IDS[index + 1]]?.enabled);
+        if (needed && !anchor(stageId)) missingBinding(`${PHASE_LABELS[stageId]}需要成片回写目录标题`);
+      });
+      const named = PHASE_IDS.map(anchor).filter(Boolean);
+      if (new Set(named).size !== named.length) errors.push("各阶段的成片回写目录标题不能相同");
+    }
     for (const stageId of PHASE_IDS) {
       const stage = subjectForm.stages[stageId];
       if (!stage) continue;
@@ -981,7 +997,7 @@ export function FeishuWorkflowPanel({
     else if (metadataFieldMatches(triggerFields, subjectForm.namingFieldId).length > 1) errors.push("命名字段不唯一");
     const uniqueErrors = [...new Set(errors)];
     return { errors: uniqueErrors, saveErrors: uniqueErrors.filter((error) => !incompleteBindings.has(error)) };
-  }, [subjectForm, triggerFields]);
+  }, [subjectForm, triggerFields, writebackSupported]);
   const phasedValidationErrors = phasedValidation.errors;
   const draftValidationErrors = phasedValidation.saveErrors;
   const namingFieldTypeWarning = subjectForm?.stages && subjectForm.namingFieldId
@@ -1259,9 +1275,10 @@ export function FeishuWorkflowPanel({
 
   function updateStage(stageId: FeishuStageId, value: FeishuStageValue) {
     if (!subjectForm?.stages) return;
+    const stages = { ...subjectForm.stages, [stageId]: value as FeishuStageConfig };
     setSubjectForm({
       ...subjectForm,
-      stages: { ...subjectForm.stages, [stageId]: value as FeishuStageConfig },
+      stages: writebackSupported ? deriveRevisionReviewSources(stages) : stages,
     });
   }
 
@@ -2077,6 +2094,12 @@ export function FeishuWorkflowPanel({
               onAudioChange={(audio, draft) => updateStageAudio(stageId, audio, draft)}
               validationErrors={phasedValidationErrors.filter((error) => error.startsWith(PHASE_LABELS[stageId]))}
               showArtifactTargetPath={!subjectForm.delivery}
+              documentWriteback={isEditWorkflow ? {
+                supported: writebackSupported,
+                ...(writebackSupported && stageId !== "initial" ? {
+                  previousAnchor: subjectForm.stages![PHASE_IDS[PHASE_IDS.indexOf(stageId) - 1]].documentWriteback?.anchorText ?? null,
+                } : {}),
+              } : undefined}
               enableReviseTrigger={stageId === "initial" && isEditWorkflow}
             />)}
           </div>

@@ -418,6 +418,31 @@ test("document_edit_zip run inputs hand the subject's package options to the man
   }
 });
 
+test("document_edit_zip run inputs name the stage's write-back heading; Lite and unset stages do not", async () => {
+  const fixtureData = await fixture();
+  try {
+    const read = async (template, documentWriteback) => {
+      const request = input(fixtureData);
+      request.packageSnapshot.workflowTemplate = template;
+      if (template === EDIT_TEMPLATE) request.subjectVersion.packageOptions = PACKAGE_OPTIONS;
+      const stageId = request.origin.stageId;
+      request.subjectVersion.stages[stageId] = { ...request.subjectVersion.stages[stageId], ...(documentWriteback ? { documentWriteback } : {}) };
+      const result = await prepareFeishuRunInputs({ ...request, run: { ...request.run, runId: `run-${Math.random().toString(16).slice(2)}` } });
+      return { manifest: JSON.parse(await readFile(result.manifestPath, "utf8")), sha: result.manifestSha256 };
+    };
+    const named = await read(EDIT_TEMPLATE, { anchorText: "视频初审" });
+    assert.equal(named.manifest.document.writeback_anchor_text, "视频初审");
+    assert.equal(named.sha, sourceManifestSha256(named.manifest, { workflowTemplate: EDIT_TEMPLATE }));
+    const unset = await read(EDIT_TEMPLATE, null);
+    assert.equal(Object.hasOwn(unset.manifest.document, "writeback_anchor_text"), false);
+    const legacy = await read({ id: "document_draft_zip", version: 1 }, { anchorText: "视频初审" });
+    assert.equal(Object.hasOwn(legacy.manifest.document, "writeback_anchor_text"), false);
+  } finally {
+    await rm(fixtureData.dataDirectory, { recursive: true, force: true });
+    await rm(fixtureData.packageRoot, { recursive: true, force: true });
+  }
+});
+
 test("Lite run inputs never write package options, even if the snapshot carries them", async () => {
   const fixtureData = await fixture();
   try {

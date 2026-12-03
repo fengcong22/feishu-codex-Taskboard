@@ -110,7 +110,9 @@ const STAGE_KEYS = new Set([
   "audio",
   "artifactTargetPath",
   "nameSuffix",
+  "documentWriteback",
 ]);
+const DOCUMENT_WRITEBACK_MAX_CHARS = 512;
 const STAGE_TRIGGER_KEYS = new Set(["fieldId", "fieldName", "optionId", "value"]);
 const SOURCE_KEYS = new Set(["kind", "anchorText", "fieldId"]);
 const AUDIO_KEYS = new Set(["mode", "source", "durationToleranceSeconds"]);
@@ -596,8 +598,20 @@ export function normalizeStage(value, metadata = {}, stageId = "stage") {
     nameSuffix: input.nameSuffix === undefined
       ? DEFAULT_STAGE_SUFFIXES[stageId] ?? ""
       : nonEmptyString(input.nameSuffix, `stages.${stageId}.nameSuffix`),
+    ...documentWriteback(input.documentWriteback, `stages.${stageId}.documentWriteback`),
     ...(reviseTrigger !== undefined ? { reviseTrigger } : {}),
   };
+}
+
+// The review document heading a stage's version group goes under (Taskboard decides; Bridge only
+// carries it). Absent when unset so older snapshots stay identical.
+function documentWriteback(value, name) {
+  if (value === undefined || value === null) return {};
+  const input = plainObject(value, name);
+  assertKnownKeys(input, new Set(["anchorText"]), name);
+  const anchorText = nonEmptyString(input.anchorText, `${name}.anchorText`);
+  if ([...anchorText].length > DOCUMENT_WRITEBACK_MAX_CHARS) fail(`${name}.anchorText is too long`);
+  return { documentWriteback: { anchorText } };
 }
 
 function normalizeStages(value, statusField, reviewStatusField = statusField) {

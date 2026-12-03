@@ -184,7 +184,8 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
     throw error(`schema_version must be ${SOURCE_MANIFEST_SCHEMA_VERSION}`, "SOURCE_MANIFEST_SCHEMA_UNSUPPORTED");
   }
   const document = object(input.document, "document");
-  assertAllowed(document, new Set(["field_id", "url"]), "document");
+  // Only an autoedit manifest may name the heading the round is written back under.
+  assertAllowed(document, new Set(["field_id", "url", ...(packageOptionsAllowed ? ["writeback_anchor_text"] : [])]), "document");
   const sources = object(input.sources, "sources");
   assertAllowed(sources, new Set(["video", "review", "audio"]), "sources");
   const record = input.record === undefined
@@ -205,6 +206,9 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
     document: {
       field_id: id(document.field_id, "document.field_id"),
       url: validateUrl(document.url),
+      ...(document.writeback_anchor_text === undefined ? {} : {
+        writeback_anchor_text: text(document.writeback_anchor_text, "document.writeback_anchor_text", { max: 512 }),
+      }),
     },
     sources: {
       // Only an autoedit manifest may name a source folder; Lite keeps its two kinds.

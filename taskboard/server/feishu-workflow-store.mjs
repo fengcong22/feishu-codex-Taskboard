@@ -76,12 +76,63 @@ function assertPackageOptionsForTemplate(subject, template, { activation = false
   if (subject.packageOptions !== undefined && !edit) {
     throw new ApiError(400, "PACKAGE_OPTIONS_UNSUPPORTED", "只有 document_edit_zip 剪辑包可以设置剪辑包选项", { path: "packageOptions" });
   }
+  const writebackStage = STAGE_IDS.find((stageId) => subject.stages?.[stageId]?.documentWriteback);
+  if (writebackStage && !edit) {
+    throw new ApiError(400, "DOCUMENT_WRITEBACK_UNSUPPORTED", "只有 document_edit_zip 剪辑包可以设置成片回写目录标题",
+      { path: `stages.${writebackStage}.documentWriteback` });
+  }
   if (activation && edit) {
     if (subject.packageOptions === undefined) {
       throw new ApiError(409, "PACKAGE_OPTIONS_REQUIRED", "请先完成剪辑包选项再启用学科流程", { path: "packageOptions" });
     }
     try { normalizePackageOptions(subject.packageOptions, { requireComplete: true }); }
     catch (error) { throw packageOptionsError(error); }
+  }
+}
+
+export const DOCUMENT_WRITEBACK_INPUT = "document_writeback_anchor";
+const STAGE_LABELS = { initial: "初稿", first_review: "初审修改", final_review: "终审修改" };
+
+/**
+ * Activation of a document_edit_zip subject (docs/document-writeback-anchor-design.md): a package
+ * that declares it writes under a named heading must get one for every enabled stage, and for the
+ * stage before an enabled revision (its comments are read there); a package that does not declare
+ * it must get none, so its manifest never carries a field it would refuse.
+ */
+function assertDocumentWritebackForActivation(subject, template, supported) {
+  if (!isEditPackageTemplate(template) || !isPhasedSubject(subject)) return;
+  const stages = subject.stages ?? {};
+  const anchor = (stageId) => stages[stageId]?.documentWriteback?.anchorText ?? null;
+  if (!supported) {
+    const named = STAGE_IDS.find((stageId) => anchor(stageId));
+    if (named) {
+      throw new ApiError(409, "DOCUMENT_WRITEBACK_UNSUPPORTED", "当前剪辑包版本按固定标题回写，不支持成片回写目录标题",
+        { path: `stages.${named}.documentWriteback` });
+    }
+    return;
+  }
+  const required = new Set();
+  STAGE_IDS.forEach((stageId, index) => {
+    if (!stages[stageId]?.enabled) return;
+    required.add(stageId);
+    if (index > 0) required.add(STAGE_IDS[index - 1]);
+  });
+  for (const stageId of STAGE_IDS) {
+    if (required.has(stageId) && !anchor(stageId)) {
+      throw new ApiError(409, "DOCUMENT_WRITEBACK_REQUIRED", `请填写${STAGE_LABELS[stageId]}的成片回写目录标题`,
+        { path: `stages.${stageId}.documentWriteback.anchorText` });
+    }
+  }
+  const seen = new Map();
+  for (const stageId of STAGE_IDS) {
+    const text = anchor(stageId);
+    if (!text) continue;
+    if (seen.has(text)) {
+      throw new ApiError(409, "DOCUMENT_WRITEBACK_DUPLICATE",
+        `${STAGE_LABELS[seen.get(text)]}和${STAGE_LABELS[stageId]}的成片回写目录标题不能相同`,
+        { path: `stages.${stageId}.documentWriteback.anchorText` });
+    }
+    seen.set(text, stageId);
   }
 }
 
@@ -210,6 +261,7 @@ function repairStageDefaults(defaultStage, existingStage, stageId) {
     reviewSource: "review_source",
     artifactTargetPath: "artifact_target_path",
     nameSuffix: "name_suffix",
+    documentWriteback: "document_writeback",
   };
   let repaired = clone(defaultStage);
   for (const key of [
@@ -220,6 +272,7 @@ function repairStageDefaults(defaultStage, existingStage, stageId) {
     "audio",
     "artifactTargetPath",
     "nameSuffix",
+    "documentWriteback",
   ]) {
     const sourceKey = Object.hasOwn(source, key)
       ? key
@@ -1460,10 +1513,16 @@ export function validateSubjectConfig(value, { projectLegacyTrigger = false, all
 
 export function createFeishuWorkflowStore({ database, validateConfig = null, packageAliases = null, validatePackageWorkflow = null,
   validateVmWorkflowActivation = null, syncSubject = null, packageWorkflowTemplate = null,
-  packageZipSourceDirectory = null } = {}) {
+  packageInputs = null, packageZipSourceDirectory = null } = {}) {
   if (!database?.database) throw new TypeError("database is required");
   const db = database.database;
   /** The registered package's workflow template, or null when the alias is unknown here. */
+  /** Whether the registered package declares it writes the review document under a named heading. */
+  async function documentWritebackSupported(alias) {
+    if (typeof packageInputs !== "function" || typeof alias !== "string" || !alias.trim()) return false;
+    const inputs = await packageInputs(alias);
+    return Array.isArray(inputs) && inputs.includes(DOCUMENT_WRITEBACK_INPUT);
+  }
   async function templateForAlias(alias) {
     if (typeof packageWorkflowTemplate !== "function" || typeof alias !== "string" || !alias.trim()) return null;
     const template = await packageWorkflowTemplate(alias);
@@ -2650,6 +2709,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
     if (profile) checkProfileRevision(profile, profileRequest.expectedRevision, { requireSaved: true });
     const currentConfig = profile ? profileSubject(currentSubject, profile.config, profileRequest.packageAlias) : currentSubject;
     let activationTemplate = null;
+    let writebackSupported = false;
     // The package-declared ZIP directory frozen into this activation, if any.
     let packageSourceDirectory = null;
     if (lifecycle === "enabled") {
@@ -2661,6 +2721,8 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
       }
       activationTemplate = await templateForAlias(currentConfig.packageRoute.packageAlias);
       assertPackageOptionsForTemplate(currentConfig, activationTemplate, { activation: true });
+      writebackSupported = await documentWritebackSupported(currentConfig.packageRoute.packageAlias);
+      assertDocumentWritebackForActivation(currentConfig, activationTemplate, writebackSupported);
       assertStrictPhasedAttachments(currentConfig);
       assertPhasedNamingField(currentConfig);
       assertTriggerMetadata(currentConfig);
@@ -2724,6 +2786,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         : validateLifecycleSnapshot(lifecycleCandidate);
       if (lifecycle === "enabled") {
         assertPackageOptionsForTemplate(next, activationTemplate, { activation: true });
+        assertDocumentWritebackForActivation(next, activationTemplate, writebackSupported);
         assertDeliveryConfiguration(next, "activation");
       }
       if (typeof syncSubject === "function") {

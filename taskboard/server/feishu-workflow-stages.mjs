@@ -15,6 +15,8 @@ const STAGE_KEYS = new Set([
   "artifact_target_path",
   "nameSuffix",
   "name_suffix",
+  "documentWriteback",
+  "document_writeback",
 ]);
 const TRIGGER_KEYS = new Set([
   "fieldId",
@@ -141,6 +143,7 @@ function canonicalizeStage(stage, stageId) {
     reviewSource: ["review_source"],
     artifactTargetPath: ["artifact_target_path"],
     nameSuffix: ["name_suffix"],
+    documentWriteback: ["document_writeback"],
   }, name);
   if (Object.hasOwn(result, "trigger") && result.trigger !== null && result.trigger !== undefined) {
     result.trigger = canonicalizeTrigger(result.trigger, `${name}.trigger`);
@@ -376,6 +379,7 @@ export function normalizeStage(stage, metadata = null, stageId = "stage") {
     throw fail(`stages.${stageId}.artifactTargetPath must be absolute`);
   }
   const nameSuffix = text(stage.nameSuffix ?? stage.name_suffix, `stages.${stageId}.nameSuffix`);
+  const documentWriteback = normalizeDocumentWriteback(stage.documentWriteback, `stages.${stageId}.documentWriteback`);
 
   return {
     enabled,
@@ -390,7 +394,38 @@ export function normalizeStage(stage, metadata = null, stageId = "stage") {
     audio,
     artifactTargetPath,
     nameSuffix,
+    // Kept out of the canonical shape when unset so stages saved before it stay identical.
+    ...(documentWriteback ? { documentWriteback } : {}),
   };
+}
+
+export const DOCUMENT_WRITEBACK_MAX_CHARS = 512;
+
+/**
+ * The review document heading a stage's version group is written under (document_edit_zip only;
+ * docs/document-writeback-anchor-design.md). A heading text, never a path. null clears it.
+ */
+function normalizeDocumentWriteback(value, name) {
+  if (value === null || value === undefined) return null;
+  assertKnownKeys(value, new Set(["anchorText", "anchor_text"]), name);
+  const anchorText = text(aliasValue(value, "anchorText", ["anchor_text"], name), `${name}.anchorText`, { optional: true });
+  if (anchorText === null) return null;
+  if ([...anchorText].length > DOCUMENT_WRITEBACK_MAX_CHARS) throw fail(`${name}.anchorText is too long`);
+  return { anchorText };
+}
+
+/**
+ * A revision stage reads the teacher's comments under the heading the previous stage was written
+ * to, so its review source is derived from that heading rather than typed again. Applied whenever
+ * the previous stage names a write-back heading; other stages are left as configured.
+ */
+export function deriveRevisionReviewSources(stages) {
+  for (let index = 1; index < STAGE_IDS.length; index += 1) {
+    const previous = stages[STAGE_IDS[index - 1]]?.documentWriteback?.anchorText;
+    const stage = stages[STAGE_IDS[index]];
+    if (previous && stage) stage.reviewSource = { kind: "docx_section", anchorText: previous };
+  }
+  return stages;
 }
 
 function validateMetadataField(metadata, descriptor, name, predicate = null, { required = true, allowIncompleteBindings = false } = {}) {
@@ -498,6 +533,7 @@ export function validatePhasedSubjectConfig(value, { allowIncompleteBindings = f
       throw fail(`stages.${stageId}.trigger.optionId is required`);
     }
   }
+  deriveRevisionReviewSources(stages);
   const enabled = STAGE_IDS.filter((stageId) => stages[stageId].enabled);
   if (enabled.length === 0) throw fail("at least one stage must be enabled");
   const optionIds = enabled.map((stageId) => JSON.stringify([stages[stageId].trigger.fieldId, stages[stageId].trigger.optionId]));
