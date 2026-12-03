@@ -72,7 +72,7 @@ test("subject settings keep delivery routing while package settings own executio
   assert.match(panel, /<option value="watch_directory" disabled>/);
   assert.match(panel, /<option value="driver_report">Auto-Cut 上报<\/option>/);
   assert.doesNotMatch(panel, /<option value="driver_report" disabled>/);
-  assert.match(panel, /subjectForm\.artifactSourceMode === "driver_report"\s*&&\s*!subjectForm\.artifactSourcePath\.trim\(\)/);
+  assert.match(panel, /subjectForm\.artifactSourceMode === "driver_report"\s*&&\s*!packageZipSourceDirectory\s*&&\s*!subjectForm\.artifactSourcePath\.trim\(\)/);
   assert.match(panel, /subjectForm\.artifactSourceMode === "watch_directory"/);
   assert.match(panel, /artifactSourceMode: subjectForm\.artifactSourceMode/);
   assert.match(panel, /artifactSourcePath: subjectForm\.artifactSourceMode === "manual_select"\s*\? null/);

@@ -104,6 +104,7 @@ const COURSE_NAMING_FIELD_KEYS = new Set(["fieldId", "fieldName", "type", "uiTyp
 const STAGE_KEYS = new Set([
   "enabled",
   "trigger",
+  "reviseTrigger",
   "videoSource",
   "reviewSource",
   "audio",
@@ -529,9 +530,12 @@ export function normalizeStage(value, metadata = {}, stageId = "stage") {
   const input = plainObject(value, `stages.${stageId}`);
   assertKnownKeys(input, STAGE_KEYS, `stages.${stageId}`);
   const enabled = booleanValue(input.enabled, `stages.${stageId}.enabled`, false);
+  if (input.reviseTrigger !== undefined && stageId !== "initial") {
+    fail(`stages.${stageId}.reviseTrigger is only supported on the initial stage`);
+  }
+  const statusField = metadata.statusField ?? metadata;
   const triggerInput = plainObject(input.trigger ?? {}, `stages.${stageId}.trigger`);
   assertKnownKeys(triggerInput, STAGE_TRIGGER_KEYS, `stages.${stageId}.trigger`);
-  const statusField = metadata.statusField ?? metadata;
   const trigger = {
     fieldId: enabled
       ? idString(triggerInput.fieldId, `stages.${stageId}.trigger.fieldId`)
@@ -555,6 +559,31 @@ export function normalizeStage(value, metadata = {}, stageId = "stage") {
   if (statusField?.fieldId && trigger.fieldId && trigger.fieldId !== statusField.fieldId) {
     fail(`stages.${stageId}.trigger.fieldId must match statusField.fieldId`);
   }
+  // The initial stage may carry a second trigger option ("修改初稿"): the redo
+  // option re-cuts from the source, the revise option edits the latest draft
+  // in the Feishu document. Both must bind the same status field.
+  let reviseTrigger;
+  if (input.reviseTrigger !== undefined) {
+    if (!enabled) fail("stages.initial.reviseTrigger requires an enabled stage");
+    const reviseInput = plainObject(input.reviseTrigger, "stages.initial.reviseTrigger");
+    assertKnownKeys(reviseInput, STAGE_TRIGGER_KEYS, "stages.initial.reviseTrigger");
+    const revise = {
+      fieldId: idString(reviseInput.fieldId, "stages.initial.reviseTrigger.fieldId"),
+      fieldName: nonEmptyString(
+        reviseInput.fieldName ?? statusField?.fieldName ?? statusField?.name,
+        "stages.initial.reviseTrigger.fieldName",
+      ),
+      optionId: idString(reviseInput.optionId, "stages.initial.reviseTrigger.optionId"),
+      value: nonEmptyString(reviseInput.value, "stages.initial.reviseTrigger.value"),
+    };
+    if (revise.fieldId !== trigger.fieldId) {
+      fail("stages.initial.reviseTrigger.fieldId must match trigger.fieldId");
+    }
+    if (revise.optionId === trigger.optionId) {
+      fail("stages.initial.reviseTrigger.optionId must differ from trigger.optionId");
+    }
+    reviseTrigger = revise;
+  }
   return {
     enabled,
     trigger,
@@ -570,6 +599,7 @@ export function normalizeStage(value, metadata = {}, stageId = "stage") {
       ? DEFAULT_STAGE_SUFFIXES[stageId] ?? ""
       : nonEmptyString(input.nameSuffix, `stages.${stageId}.nameSuffix`),
     ...documentWriteback(input.documentWriteback, `stages.${stageId}.documentWriteback`),
+    ...(reviseTrigger !== undefined ? { reviseTrigger } : {}),
   };
 }
 
@@ -595,18 +625,28 @@ function normalizeStages(value, statusField, reviewStatusField = statusField) {
   }
   const enabled = STAGE_IDS.filter((stageId) => result[stageId].enabled);
   if (enabled.length === 0) fail("at least one stage must be enabled");
-  const optionIds = enabled.map((stageId) => JSON.stringify([result[stageId].trigger.fieldId, result[stageId].trigger.optionId]));
+  const optionIds = enabled.flatMap((stageId) => {
+    const stage = result[stageId];
+    const entries = [stage.trigger];
+    if (stageId === "initial" && stage.reviseTrigger !== undefined) entries.push(stage.reviseTrigger);
+    return entries.map((trigger) => JSON.stringify([trigger.fieldId, trigger.optionId]));
+  });
   if (new Set(optionIds).size !== optionIds.length) fail("enabled stage trigger options must be unique");
   for (const stageId of enabled) {
     const stage = result[stageId];
     const descriptor = stageId === "initial" ? statusField : reviewStatusField;
     const knownOptions = new Map((descriptor.options ?? []).map((entry) => [entry.optionId, entry.value]));
-    if (knownOptions.size && !knownOptions.has(stage.trigger.optionId)) {
-      fail(`stages.${stageId}.trigger.optionId is not present in statusField options`);
-    }
-    if (knownOptions.has(stage.trigger.optionId)
-      && knownOptions.get(stage.trigger.optionId) !== stage.trigger.value) {
-      fail(`stages.${stageId}.trigger.value does not match statusField option`);
+    const stageTriggers = stageId === "initial" && stage.reviseTrigger !== undefined
+      ? [stage.trigger, stage.reviseTrigger] : [stage.trigger];
+    for (const [index, trigger] of stageTriggers.entries()) {
+      const label = index === 0 ? "trigger" : "reviseTrigger";
+      if (knownOptions.size && !knownOptions.has(trigger.optionId)) {
+        fail(`stages.${stageId}.${label}.optionId is not present in statusField options`);
+      }
+      if (knownOptions.has(trigger.optionId)
+        && knownOptions.get(trigger.optionId) !== trigger.value) {
+        fail(`stages.${stageId}.${label}.value does not match statusField option`);
+      }
     }
   }
   return result;

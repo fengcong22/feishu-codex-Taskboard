@@ -1,3 +1,4 @@
+import path from "node:path";
 import { ApiError } from "./database.mjs";
 import { subjectProjectId, validateSubjectConfig } from "./feishu-workflow-store.mjs";
 import { normalizeVmPackageWorkflowConfig } from "./feishu-package-workflow-drafts.mjs";
@@ -119,7 +120,7 @@ function fieldType(field) {
   return numeric ?? uiNumber ?? null;
 }
 
-function remapConfig(configuration, target, localConfig) {
+function remapConfig(configuration, target, localConfig, packageSourceDirectory = null) {
   const { config, workflowTemplate: template } = configuration;
   const sourceFields = configuration.source.metadata.fields;
   const targetFields = portableMetadata(target.metadata).fields;
@@ -202,7 +203,8 @@ function remapConfig(configuration, target, localConfig) {
         warning("UPLOAD_TARGET_PATH_UNBOUND", `config.stages.${stageId}.artifactTargetPath`, "请设置此阶段在本机的 ZIP 发布目录。");
       }
     }
-    result.upload.artifactSourcePath = localConfig?.upload?.artifactSourcePath ?? null;
+    // A package that declares its ZIP directory supplies the source root on this machine.
+    result.upload.artifactSourcePath = packageSourceDirectory ?? localConfig?.upload?.artifactSourcePath ?? null;
     result.upload.targetPath = localConfig?.upload?.targetPath ?? null;
     if (result.delivery) result.delivery.rootPath = localConfig?.delivery?.rootPath ?? null;
     if (["watch_directory", "driver_report"].includes(result.upload.artifactSourceMode) && !result.upload.artifactSourcePath) warning("ARTIFACT_SOURCE_PATH_UNBOUND", "config.upload.artifactSourcePath", "请设置此学科在本机的成品读取目录。");
@@ -238,10 +240,17 @@ export function createFeishuSubjectShareApi({ database, workflowStore, packageSt
     }
     return { revision: 0, config: isZipWorkflowTemplate(template) && subject.packageRoute?.packageAlias === alias ? pick(subject, CONFIG_KEYS) : null };
   }
-  async function templateForAlias(alias) {
+  async function packageRecord(alias) {
     const record = typeof packageStore.get === "function" ? await packageStore.get(alias) : (await packageStore.read())?.[alias];
     if (!record) throw new ApiError(409, "PACKAGE_ALIAS_UNAVAILABLE", "此电脑尚未配置共享文件指定的剪辑包。");
-    return normalizePackageWorkflowTemplate(record.workflowTemplate);
+    return record;
+  }
+  async function templateForAlias(alias) {
+    return normalizePackageWorkflowTemplate((await packageRecord(alias)).workflowTemplate);
+  }
+  async function packageSourceDirectory(alias) {
+    const directory = (await packageRecord(alias)).zipSourceDirectory ?? null;
+    return typeof directory === "string" && path.isAbsolute(directory) ? directory : null;
   }
   function assertVersion(subject, expectedVersion) {
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) throw new ApiError(400, "INVALID_FIELD", "expectedVersion must be a positive integer");
@@ -274,7 +283,7 @@ export function createFeishuSubjectShareApi({ database, workflowStore, packageSt
       if (template.id !== configuration.workflowTemplate.id || template.version !== configuration.workflowTemplate.version) throw new ApiError(409, "PACKAGE_WORKFLOW_MISMATCH", "本机剪辑包流程类型与共享配置不一致。");
       const profile = readProfile(target, configuration.packageAlias, template);
       if ((!body.dryRun || body.expectedRevision !== undefined) && (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision !== profile.revision)) throw new ApiError(409, "VERSION_CONFLICT", "目标剪辑包草稿已变化，请重新预览。");
-      const mapped = remapConfig(configuration, target, profile.config);
+      const mapped = remapConfig(configuration, target, profile.config, await packageSourceDirectory(configuration.packageAlias));
       const result = { configuration, diagnostics: mapped.diagnostics, diagnosticsOk: true, dryRun: body.dryRun,
         source: sourceDescription(configuration.source), target: sourceDescription(target), packageAlias: configuration.packageAlias,
         workflowTemplate: template, expectedVersion: target.configVersion, expectedRevision: profile.revision,

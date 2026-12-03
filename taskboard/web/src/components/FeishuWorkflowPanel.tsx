@@ -545,10 +545,28 @@ function reconcileFormMetadata(
             fieldName: stageFieldMissing ? "" : stageField?.fieldName ?? stage.trigger.fieldName,
             optionId: stageOptionMissing ? null : stage.trigger.optionId,
             value: stageOptionMissing ? "" : stageOption?.name ?? stage.trigger.value,
-        },
-        videoSource,
-        audio,
-      }];
+          },
+          ...(stage.reviseTrigger !== undefined && stage.reviseTrigger !== null
+            ? (() => {
+                const reviseOption = uniqueMetadataOption(stageField, stage.reviseTrigger.optionId);
+                const reviseMissing = stageFieldMissing || (Boolean(stageField) && (
+                  metadataOptionIsMissing(stageField, stage.reviseTrigger.optionId)
+                  || metadataOptionRequiresReselection(stageField, stage.reviseTrigger.optionId, stage.reviseTrigger.value, previousFields)
+                ));
+                return {
+                  reviseTrigger: {
+                    ...stage.reviseTrigger,
+                    fieldId: stageFieldMissing ? null : stage.trigger.fieldId,
+                    fieldName: stageFieldMissing ? "" : stageField?.fieldName ?? stage.reviseTrigger.fieldName,
+                    optionId: reviseMissing ? null : stage.reviseTrigger.optionId,
+                    value: reviseMissing ? "" : reviseOption?.name ?? stage.reviseTrigger.value,
+                  },
+                };
+              })()
+            : stage.reviseTrigger === null ? { reviseTrigger: null } : {}),
+          videoSource,
+          audio,
+        }];
     })) as FeishuStageConfigMap
     : null;
   const delivery = form.delivery ? structuredClone(form.delivery) : null;
@@ -776,6 +794,11 @@ export function FeishuWorkflowPanel({
   // Both document → ZIP templates (Lite, autoedit) edit the same stage profile.
   const isZipWorkflow = !workflowTemplate || ((workflowTemplate.id === "document_draft_zip"
     || workflowTemplate.id === "document_edit_zip") && workflowTemplate.version === 1);
+  // The ZIP directory the selected package already declares. When present it is
+  // the subject's source root: shown read-only and saved as-is, never retyped.
+  const packageZipSourceDirectory = isZipWorkflow && selectedPackage?.zipSourceDirectory?.trim()
+    ? selectedPackage.zipSourceDirectory
+    : null;
   const profileTemplateId = isZipWorkflow ? "document_draft_zip" : workflowTemplate.id;
   const profileKey = JSON.stringify([selected?.subjectKey, editingAlias, profileTemplateId, workflowTemplate?.version ?? 1]);
   const selectedProfileKeyRef = useRef(profileKey);
@@ -996,7 +1019,7 @@ export function FeishuWorkflowPanel({
             ? "只能启用已启用状态的 Auto-Cut 包"
             : subjectForm.artifactSourceMode === "watch_directory"
               ? "该 ZIP 获取方式将在后续开放"
-              : subjectForm.artifactSourceMode === "driver_report" && !subjectForm.artifactSourcePath.trim()
+              : subjectForm.artifactSourceMode === "driver_report" && !packageZipSourceDirectory && !subjectForm.artifactSourcePath.trim()
                 ? "请填写 ZIP 来源根目录"
                 : !phased && subjectForm.enqueueMode === "automatic" && !subjectForm.targetPath.trim()
                   ? "请填写上传路径"
@@ -1445,7 +1468,7 @@ export function FeishuWorkflowPanel({
           artifactSourceMode: subjectForm.artifactSourceMode,
           artifactSourcePath: subjectForm.artifactSourceMode === "manual_select"
             ? null
-            : subjectForm.artifactSourcePath || null,
+            : packageZipSourceDirectory ?? (subjectForm.artifactSourcePath || null),
           enqueueMode: subjectForm.enqueueMode,
           targetId: subjectForm.targetId || null,
           targetPath: subjectForm.targetPath || null,
@@ -1456,7 +1479,14 @@ export function FeishuWorkflowPanel({
           reviewStatusField: { fieldId: subjectForm.reviewStatusFieldId || null, fieldName: subjectForm.reviewStatusFieldName || null },
           documentField: { fieldId: subjectForm.documentFieldId || null, fieldName: subjectForm.documentFieldName || null },
           namingField: { fieldId: subjectForm.namingFieldId || null, fieldName: subjectForm.namingFieldName || null },
-          stages: subjectForm.stages,
+          stages: Object.fromEntries(Object.entries(subjectForm.stages).map(([stageId, stage]) => {
+            const { reviseTrigger, ...rest } = stage as FeishuStageConfig;
+            // Omit reviseTrigger entirely when null/undefined so the server
+            // treats it as "not configured" rather than an unknown field.
+            return [stageId, reviseTrigger
+              ? { ...rest, reviseTrigger }
+              : rest];
+          })),
         } : {}),
         ...(subjectForm.stages ? { delivery: subjectForm.delivery } : {}),
         // Only document_edit_zip packages carry options; a profile for any other package omits them.
@@ -2029,7 +2059,11 @@ export function FeishuWorkflowPanel({
             <div className="feishu-settings-grid">
               <label>ZIP 获取方式<select value={subjectForm.artifactSourceMode} onChange={(event) => setSubjectForm({ ...subjectForm, artifactSourceMode: event.target.value as SubjectForm["artifactSourceMode"] })}><option value="manual_select">手动选择</option><option value="watch_directory" disabled>监控目录（后续）</option><option value="driver_report">Auto-Cut 上报</option></select></label>
               <label>上传入队<select value={subjectForm.enqueueMode} onChange={(event) => setSubjectForm({ ...subjectForm, enqueueMode: event.target.value as SubjectForm["enqueueMode"] })}><option value="manual">手动</option><option value="automatic">自动</option></select></label>
-              <label className="feishu-settings-wide">ZIP 来源根目录<input value={subjectForm.artifactSourcePath} disabled={subjectForm.artifactSourceMode === "manual_select"} onChange={(event) => setSubjectForm({ ...subjectForm, artifactSourcePath: event.target.value })} /></label>
+              <label className="feishu-settings-wide">ZIP 来源根目录{packageZipSourceDirectory
+                ? <input value={packageZipSourceDirectory} readOnly disabled={subjectForm.artifactSourceMode === "manual_select"} aria-describedby="feishu-zip-source-hint" />
+                : <input value={subjectForm.artifactSourcePath} disabled={subjectForm.artifactSourceMode === "manual_select"} onChange={(event) => setSubjectForm({ ...subjectForm, artifactSourcePath: event.target.value })} />}
+              </label>
+              {packageZipSourceDirectory && <small id="feishu-zip-source-hint" className="feishu-settings-wide">由剪辑包 {selectedPackage?.alias} 提供，在“剪辑包”管理中修改</small>}
               <label>上传并发数<input type="number" min={1} step={1} value={subjectForm.uploadConcurrency} onChange={(event) => setSubjectForm({ ...subjectForm, uploadConcurrency: event.target.value })} /></label>
               {!phased && <label className="feishu-settings-wide">上传路径<input value={subjectForm.targetPath} onChange={(event) => setSubjectForm({ ...subjectForm, targetPath: event.target.value })} /></label>}
             </div>
@@ -2066,6 +2100,7 @@ export function FeishuWorkflowPanel({
                   previousAnchor: subjectForm.stages![PHASE_IDS[PHASE_IDS.indexOf(stageId) - 1]].documentWriteback?.anchorText ?? null,
                 } : {}),
               } : undefined}
+              enableReviseTrigger={stageId === "initial" && isEditWorkflow}
             />)}
           </div>
         </section> : <section className="feishu-config-card feishu-tab-empty" aria-label="素材与阶段"><p>当前单阶段流程没有独立素材与阶段设置。</p></section>}

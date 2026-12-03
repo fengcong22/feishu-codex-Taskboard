@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 
 import { ApiError } from "./database.mjs";
 import { normalizeVmPackageWorkflowConfig } from "./feishu-package-workflow-drafts.mjs";
@@ -47,6 +48,7 @@ const PENDING_IDENTIFIERS = new Set([
   "pending_initial_option",
   "pending_first_review_option",
   "pending_final_review_option",
+  "pending_revise_option",
   "pending_attachment_field",
 ]);
 
@@ -209,7 +211,9 @@ function isPendingPhasedDefaults(subject) {
     || STAGE_IDS.some((stageId) => (
       isPendingIdentifier(subject?.stages?.[stageId]?.trigger?.fieldId)
       || isPendingIdentifier(subject?.stages?.[stageId]?.trigger?.optionId)
-  ));
+      || (stageId === "initial" && subject?.stages?.initial?.reviseTrigger !== undefined
+        && isPendingIdentifier(subject?.stages?.initial?.reviseTrigger?.optionId))
+    ));
 }
 
 function hasUsableStageTrigger(stage, expectedFieldId = null) {
@@ -986,6 +990,23 @@ function clearDeletedMetadataBindings(value, metadata, previousMetadata = null) 
         };
         triggerChanged = true;
       }
+      // Also invalidate reviseTrigger on the initial stage when its option is gone.
+      if (stageId === "initial" && stage.reviseTrigger !== undefined) {
+        const revise = stage.reviseTrigger;
+        const reviseMissing = triggerField && optionRequiresReselection(
+          fields, previousFields, revise.fieldId, revise.optionId, revise.value,
+        );
+        if (statusWasCleared || stageFieldMissing || reviseMissing) {
+          stage.reviseTrigger = {
+            ...revise,
+            fieldId: statusField.fieldId,
+            fieldName: statusField.fieldName,
+            optionId: "pending_revise_option",
+            value: "待配置",
+          };
+          triggerChanged = true;
+        }
+      }
       for (const sourceKey of ["videoSource", "reviewSource"]) {
         const source = stage[sourceKey];
         if (source?.kind === "base_attachment" && fieldRequiresReselection(fields, previousFields, source.fieldId)) {
@@ -1492,7 +1513,7 @@ export function validateSubjectConfig(value, { projectLegacyTrigger = false, all
 
 export function createFeishuWorkflowStore({ database, validateConfig = null, packageAliases = null, validatePackageWorkflow = null,
   validateVmWorkflowActivation = null, syncSubject = null, packageWorkflowTemplate = null,
-  packageInputs = null } = {}) {
+  packageInputs = null, packageZipSourceDirectory = null } = {}) {
   if (!database?.database) throw new TypeError("database is required");
   const db = database.database;
   /** The registered package's workflow template, or null when the alias is unknown here. */
@@ -1507,6 +1528,16 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
     const template = await packageWorkflowTemplate(alias);
     if (template === null || template === undefined) return null;
     try { return normalizePackageWorkflowTemplate(template); } catch { return null; }
+  }
+  /**
+   * The ZIP source directory the registered package already declares, or null.
+   * A package that knows where it writes its ZIPs makes the subject-level
+   * source root redundant: it is filled from the package instead of retyped.
+   */
+  async function packageSourceDirectoryFor(alias) {
+    if (typeof packageZipSourceDirectory !== "function" || typeof alias !== "string" || !alias.trim()) return null;
+    const directory = await packageZipSourceDirectory(alias);
+    return typeof directory === "string" && path.isAbsolute(directory) ? directory : null;
   }
   db.exec(`CREATE TABLE IF NOT EXISTS feishu_package_workflow_drafts (
     subject_key TEXT NOT NULL REFERENCES feishu_subjects(subject_key) ON DELETE CASCADE,
@@ -1849,9 +1880,12 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
             }
           }
         }
-        const sourcePath = currentConfig?.upload?.artifactSourcePath ?? null;
+        const needsSourcePath = ["watch_directory", "driver_report"].includes(subject.upload?.artifactSourceMode);
+        // Only a missing path consults the package registry for its declared ZIP directory.
+        const sourcePath = currentConfig?.upload?.artifactSourcePath
+          ?? (needsSourcePath ? await packageSourceDirectoryFor(subject.packageRoute?.packageAlias) : null);
         const targetPath = currentConfig?.upload?.targetPath ?? null;
-        if (["watch_directory", "driver_report"].includes(subject.upload?.artifactSourceMode) && !sourcePath) {
+        if (needsSourcePath && !sourcePath) {
           diagnostics.push({
             code: "ARTIFACT_SOURCE_PATH_UNBOUND",
             severity: "warning",
@@ -2676,6 +2710,8 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
     const currentConfig = profile ? profileSubject(currentSubject, profile.config, profileRequest.packageAlias) : currentSubject;
     let activationTemplate = null;
     let writebackSupported = false;
+    // The package-declared ZIP directory frozen into this activation, if any.
+    let packageSourceDirectory = null;
     if (lifecycle === "enabled") {
       if (typeof currentConfig.packageRoute?.packageAlias !== "string" || !currentConfig.packageRoute.packageAlias.trim()) {
         throw new ApiError(409, "PACKAGE_ALIAS_REQUIRED", "请选择剪辑包后再启用学科流程");
@@ -2691,6 +2727,10 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
       assertPhasedNamingField(currentConfig);
       assertTriggerMetadata(currentConfig);
       await assertPackageAlias(currentConfig.packageRoute.packageAlias);
+      packageSourceDirectory = currentConfig.upload.artifactSourceMode === "driver_report"
+        ? await packageSourceDirectoryFor(currentConfig.packageRoute.packageAlias)
+        : null;
+      if (packageSourceDirectory) currentConfig.upload = { ...currentConfig.upload, artifactSourcePath: packageSourceDirectory };
       if (
         currentConfig.upload.artifactSourceMode === "driver_report"
         && !(typeof currentConfig.upload.artifactSourcePath === "string" && currentConfig.upload.artifactSourcePath.trim())
@@ -2735,6 +2775,9 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         lifecycle,
         configVersion: locked.config_version + 1,
       };
+      if (packageSourceDirectory && lifecycleCandidate.upload?.artifactSourceMode === "driver_report") {
+        lifecycleCandidate.upload = { ...lifecycleCandidate.upload, artifactSourcePath: packageSourceDirectory };
+      }
       // Pending sentinels are a draft/cleanup compatibility mechanism only.
       // Enabling always validates the real metadata snapshot so an unresolved
       // subject can never become active or reach Bridge synchronization.

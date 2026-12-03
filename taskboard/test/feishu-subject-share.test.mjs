@@ -20,10 +20,11 @@ function fields(prefix) {
     { fieldId: `${prefix}_attachment`, fieldName: "视频", type: 17, uiType: "Attachment", options: [] },
   ];
 }
-async function fixture(t) {
+async function fixture(t, { zipSourceDirectory = null } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "subject-share-"));
   const app = createTaskboardServer({ dataDirectory: directory, codexExecutable: process.execPath,
-    feishuPackages: { packages: { "Auto-cut-A": { projectId: "auto-cut", workspacePath: directory, prompt: "test" } } },
+    feishuPackages: { packages: { "Auto-cut-A": { projectId: "auto-cut", workspacePath: directory, prompt: "test",
+      ...(zipSourceDirectory ? { zipSourceDirectory } : {}) } } },
     feishuWorkflowSync: async () => ({ ok: true }),
   });
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -92,6 +93,20 @@ test("subject import remaps fields and options without changing source, catalog,
   assert.equal(profile.config.execution.concurrencyGroup, "shared-draft");
   assert.equal(profile.config.upload.artifactSourcePath, null);
   assert.deepEqual(after.feishu_package_workflow_drafts.filter((r) => r.subject_key === SOURCE), before.feishu_package_workflow_drafts.filter((r) => r.subject_key === SOURCE));
+});
+
+test("subject import takes the ZIP source root from the package that declares one", async (t) => {
+  const packageDirectory = path.resolve(os.tmpdir(), "subject-share-package-output");
+  const f = await fixture(t, { zipSourceDirectory: packageDirectory });
+  const { body: exported } = await f.exportShare();
+  const configuration = { ...exported.configuration, config: { ...exported.configuration.config,
+    upload: { ...exported.configuration.config.upload, artifactSourceMode: "driver_report" } } };
+  assert.equal(configuration.config.upload.artifactSourcePath, null);
+  const p = await f.preview(configuration);
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.ok(!p.body.diagnostics.some((d) => d.code === "ARTIFACT_SOURCE_PATH_UNBOUND"));
+  assert.equal((await f.commit(configuration, p.body)).status, 200);
+  assert.equal((await f.getProfile(TARGET)).config.upload.artifactSourcePath, packageDirectory);
 });
 
 test("legacy multi-subject input requires selection and never restores removed source subjects", async (t) => {
