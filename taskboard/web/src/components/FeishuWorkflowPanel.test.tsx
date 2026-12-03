@@ -896,6 +896,34 @@ describe("independent ZIP package profiles", () => {
     const reported = onError.mock.lastCall?.[0] as string;
     expect(reported).not.toContain("private server details");
   });
+  it("names the delivery setting that blocks enabling", async () => {
+    setup((key, alias) => {
+      const profile = zipProfile(key, alias);
+      return { ...profile, config: { ...profile.config, delivery: {
+        version: 1, rootPath: "C:\\delivery", courseNaming: { mode: "reuse_artifact_naming", fieldId: null },
+        coursePathWriteback: { enabled: true, fieldId: null },
+        writeback: { initial: { onProcessing: [], onUploaded: [] }, first_review: { onProcessing: [], onUploaded: [] }, final_review: { onProcessing: [], onUploaded: [] } },
+        finalDirectoryTrigger: { enabled: false, fieldId: null, optionId: null },
+      } } } as unknown as ReturnType<typeof zipProfile>;
+    });
+    await screen.findByText("草稿版本 2");
+    expect((screen.getByRole("button", { name: "启用" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("启用前请处理：「飞书回写」课程目录文本字段未选择")).toBeTruthy();
+  });
+  it("names the delivery setting when the server rejects a save", async () => {
+    const onError = vi.fn();
+    setup(zipProfile, { onError });
+    await screen.findByText("草稿版本 2");
+    vi.mocked(saveFeishuPackageWorkflowDraft).mockRejectedValueOnce(new ApiError(409, {
+      error: { code: "WRITEBACK_FIELD_REQUIRED", message: "private server details", details: { path: "delivery.writeback.first_review.onUploaded[1].optionId" } },
+    }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "上传并发数" }), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(
+      "保存流程草稿失败（WRITEBACK_FIELD_REQUIRED）：「飞书回写」初审修改「ZIP 上传成功」第 2 条回写的选项未选择选项。输入已保留，请修改后重试。",
+      expect.any(String),
+    ));
+  });
   it("keeps a newer ZIP error when an earlier draft reload succeeds", async () => {
     let reads = 0;
     let finishRead!: (value: ReturnType<typeof zipProfile>) => void;
