@@ -253,6 +253,11 @@ export async function prepareFeishuRunInputs({
     document: {
       field_id: text(subjectVersion?.documentField?.fieldId, "documentField.fieldId"),
       url: links[0],
+      // The heading this round is written back under: frozen in the subject version, which only
+      // carries it when the package declared it understands it (checked at activation).
+      ...(isEditPackageTemplate(workflowTemplate) && stage.documentWriteback?.anchorText
+        ? { writeback_anchor_text: text(stage.documentWriteback.anchorText, "stage.documentWriteback.anchorText") }
+        : {}),
     },
     sources: {
       video: await videoSourceFor({ workflowTemplate, subjectVersion, stage, controlledContext }),

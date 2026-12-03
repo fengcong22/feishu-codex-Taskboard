@@ -2956,3 +2956,61 @@ describe("document_edit_zip package options", () => {
     expect(Object.hasOwn(vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[0][3] as object, "packageOptions")).toBe(false);
   });
 });
+
+describe("document_edit_zip write-back headings", () => {
+  const editTemplate = { id: "document_edit_zip", version: 1 } as const;
+  const liteTemplate = { id: "document_draft_zip", version: 1 } as const;
+  function packages(inputs?: string[]) {
+    return [{
+      alias: "auto-cut-autoedit", name: "autoedit", projectId: "autoedit", workspacePath: null, model: null, reasoningEffort: null,
+      prompt: null, zipSourceDirectory: null, maxConcurrent: 1, resourceGroups: [], state: "enabled", revision: 1, updatedAt: "now",
+      referenceCount: 0, references: [], workflowTemplate: editTemplate,
+      identity: { displayName: "autoedit", pluginVersion: "0.1.0", runtimeVersion: "0.1.0", defaultPrompt: null, alias: "auto-cut-autoedit",
+        projectId: "autoedit", workflowTemplate: editTemplate, ...(inputs ? { inputs } : {}) },
+    }] as FeishuPackageSummary[];
+  }
+  function setup(inputs?: string[]) {
+    const configured = { ...subject("writeback-subject", "道法"), preferredPackageAlias: "auto-cut-autoedit" };
+    configured.packageRoute!.packageAlias = "auto-cut-autoedit";
+    const profile = (key: string, revision: number, config?: unknown) => ({ subjectKey: key, packageAlias: "auto-cut-autoedit",
+      workflowTemplate: liteTemplate, revision, updatedAt: null,
+      config: config ?? { trigger: configured.trigger, title: configured.title, execution: configured.execution,
+        packageRoute: configured.packageRoute, upload: configured.upload, statusField: configured.statusField,
+        documentField: configured.documentField, namingField: configured.namingField, stages: configured.stages, delivery: null } });
+    vi.mocked(listFeishuPackages).mockResolvedValue(packages(inputs));
+    vi.mocked(getFeishuPackageWorkflowDraft).mockImplementation(async (key) => profile(key, 2) as never);
+    vi.mocked(saveFeishuPackageWorkflowDraft).mockImplementation(async (key, _alias, revision, config) => profile(key, revision + 1, config) as never);
+    return render(<FeishuWorkflowPanel catalog={catalog(configured)} configurationBaseToken="bas_test"
+      selectedSubjectKey={configured.subjectKey} onSelectSubject={vi.fn()} onCatalogChange={vi.fn()} onSubjectChange={vi.fn()} />);
+  }
+  afterEach(() => { cleanup(); vi.clearAllMocks(); vi.mocked(listFeishuPackages).mockResolvedValue([]); });
+
+  it("names each stage's heading and reads a revision's comments under the previous one", async () => {
+    setup(["document_writeback_anchor"]);
+    await screen.findByText("草稿版本 2");
+    await waitFor(() => expect((screen.getByRole("button", { name: "启用" }) as HTMLButtonElement).title).toBe("初稿需要成片回写目录标题"));
+    selectSubjectSettingsTab("素材与阶段");
+    const review = screen.getByRole("textbox", { name: "初审修改剪辑意见目录标题" }) as HTMLInputElement;
+    expect(review.readOnly).toBe(true);
+    expect(review.value).toBe("");
+    expect((screen.getByRole("textbox", { name: "初稿剪辑意见目录标题" }) as HTMLInputElement).readOnly).toBe(false);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "初稿成片回写目录标题" }), { target: { value: "三、视频初审" } });
+    expect((screen.getByRole("textbox", { name: "初审修改剪辑意见目录标题" }) as HTMLInputElement).value).toBe("三、视频初审");
+    fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+    await screen.findByText("草稿版本 3");
+    const saved = vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[0][3] as FeishuSubjectConfig;
+    expect(saved.stages!.initial.documentWriteback).toEqual({ anchorText: "三、视频初审" });
+    expect(saved.stages!.first_review.reviewSource).toEqual({ kind: "docx_section", anchorText: "三、视频初审" });
+  });
+
+  it("disables the heading for a package that writes under fixed headings", async () => {
+    setup();
+    await screen.findByText("草稿版本 2");
+    selectSubjectSettingsTab("素材与阶段");
+    expect((screen.getByRole("textbox", { name: "初稿成片回写目录标题" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getAllByText("当前剪辑包版本按固定标题回写").length).toBeGreaterThan(0);
+    expect((screen.getByRole("textbox", { name: "初审修改剪辑意见目录标题" }) as HTMLInputElement).readOnly).toBe(false);
+    expect((screen.getByRole("button", { name: "启用" }) as HTMLButtonElement).title).not.toContain("成片回写目录标题");
+  });
+});

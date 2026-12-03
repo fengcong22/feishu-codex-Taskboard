@@ -213,8 +213,27 @@ export async function inspectAutoCutPackageWorkspace({ workspacePath, existingPa
     defaultPrompt: defaultPrompt(plugin.interface?.defaultPrompt),
     zipOutput,
     workflowTemplate,
+    // Present only when declared, so inspections of packages without optional inputs are unchanged.
+    ...(interfaceInputs(packageManifest.interface).length ? { inputs: interfaceInputs(packageManifest.interface) } : {}),
     ...identity,
   };
+}
+
+/** Optional inputs a package declares it understands (`interface.inputs`), as plain strings. */
+function interfaceInputs(packageInterface) {
+  const inputs = packageInterface?.inputs;
+  return Array.isArray(inputs) ? [...new Set(inputs.filter((value) => typeof value === "string" && value))] : [];
+}
+
+/** The package's declared optional inputs read from its manifest now; [] when it has none or cannot be read. */
+export async function packageInterfaceInputs(record = {}) {
+  if (typeof record?.workspacePath !== "string" || !path.isAbsolute(record.workspacePath)) return [];
+  try {
+    const manifest = await readManifest(path.join(record.workspacePath, "PACKAGE-MANIFEST.json"));
+    return interfaceInputs(manifest.interface);
+  } catch {
+    return [];
+  }
 }
 
 export async function prepareAutoCutPackageOutputDirectory({ workspacePath } = {}) {

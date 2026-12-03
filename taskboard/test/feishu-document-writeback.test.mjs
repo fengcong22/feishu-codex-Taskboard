@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { createTaskboardServer } from "../server/index.mjs";
+import { normalizeSourceManifest } from "../server/feishu-source-manifest.mjs";
+import { validatePhasedSubjectConfig } from "../server/feishu-workflow-stages.mjs";
+import { validateSubjectConfig as validateBridgeSubject } from "../../src/workflow-config.mjs";
+
+// docs/document-writeback-anchor-design.md: one write-back heading per stage; a revision stage
+// reads its comments under the heading the stage before it was written to.
+const SUBJECT = "bas_writeback:tbl_civics";
+const EDIT = "auto-cut-autoedit";
+const OLD_EDIT = "auto-cut-autoedit-old";
+const LITE = "Auto-cut-lite";
+const OPTIONS = { selfEdit: true, defaultSfx: true, bgm: false, preset: "civics-medium" };
+const fields = [
+  { fieldId: "fld_status", fieldName: "流程", type: 3, uiType: "SingleSelect", options: [
+    { id: "opt_other", name: "其他" }, { id: "opt_initial", name: "初稿" },
+    { id: "opt_first", name: "初审" }, { id: "opt_final", name: "终审" },
+  ] },
+  { fieldId: "fld_document", fieldName: "素材文档", type: 1, uiType: "Text", options: [] },
+  { fieldId: "fld_name", fieldName: "命名", type: 1, uiType: "Text", options: [] },
+];
+const TRIGGERS = {
+  initial: { optionId: "opt_initial", value: "初稿" },
+  first_review: { optionId: "opt_first", value: "初审" },
+  final_review: { optionId: "opt_final", value: "终审" },
+};
+
+async function fixture(t) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "taskboard-writeback-"));
+  const zipSource = path.join(directory, "zip-source");
+  const workspaces = Object.fromEntries([EDIT, OLD_EDIT, LITE].map((alias) => [alias, path.join(directory, alias)]));
+  await Promise.all([mkdir(zipSource), ...Object.values(workspaces).map((dir) => mkdir(dir))]);
+  const editInterface = { workflowTemplate: { id: "document_edit_zip", version: 1 }, artifactKind: "edit_zip", zipOutput: { relativeDirectory: "output" } };
+  await writeFile(path.join(workspaces[EDIT], "PACKAGE-MANIFEST.json"), JSON.stringify({
+    embedded_runtime: { version: "0.1.0" }, interface: { ...editInterface, inputs: ["document_writeback_anchor"] },
+  }));
+  await writeFile(path.join(workspaces[OLD_EDIT], "PACKAGE-MANIFEST.json"), JSON.stringify({
+    embedded_runtime: { version: "0.1.0" }, interface: editInterface,
+  }));
+  const synced = [];
+  const record = (alias, extra = {}) => ({
+    alias, name: alias, projectId: alias.toLowerCase(), workspacePath: workspaces[alias], zipSourceDirectory: zipSource,
+    prompt: "trusted package prompt", state: "enabled", revision: 1, maxConcurrent: 1, ...extra,
+  });
+  const edit = { workflowTemplate: { id: "document_edit_zip", version: 1 } };
+  const app = createTaskboardServer({
+    dataDirectory: directory,
+    codexExecutable: process.execPath,
+    feishuPackages: { packages: { [EDIT]: record(EDIT, edit), [OLD_EDIT]: record(OLD_EDIT, edit), [LITE]: record(LITE) } },
+    feishuWorkflowSync: async (subject) => { synced.push(structuredClone(subject)); return { ok: true }; },
+  });
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  t.after(async () => { await app.close(); await rm(directory, { recursive: true, force: true }); });
+  async function request(route, body, method = body === undefined ? "GET" : "POST") {
+    const response = await fetch(`http://127.0.0.1:${address.port}${route}`, {
+      method, headers: { "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+  const catalog = await request("/api/local/feishu/workflow/catalog", { baseToken: "bas_writeback", baseName: "回写测试",
+    tables: [{ tableId: "tbl_civics", tableName: "道法", fields: structuredClone(fields) }] });
+  assert.equal(catalog.status, 201, JSON.stringify(catalog.body));
+  const profileRoute = (alias) => `/api/local/feishu/subjects/${encodeURIComponent(SUBJECT)}/package-workflow-drafts/${encodeURIComponent(alias)}`;
+  const subjectRoute = `/api/local/feishu/workflow/subjects/${encodeURIComponent(SUBJECT)}`;
+  return {
+    synced, request,
+    getProfile: async (alias) => (await request(profileRoute(alias))).body,
+    /** Save `alias`'s profile with the given stages enabled and write-back headings. */
+    async save(alias, { enabled = ["initial"], headings = {} } = {}) {
+      const profile = (await request(profileRoute(alias))).body;
+      const config = {
+        ...profile.config,
+        statusField: { fieldId: "fld_status", fieldName: "流程" },
+        documentField: { fieldId: "fld_document", fieldName: "素材文档" },
+        namingField: { fieldId: "fld_name", fieldName: "命名" },
+        stages: Object.fromEntries(Object.entries(profile.config.stages).map(([stageId, value]) => {
+          const { documentWriteback: _previous, ...rest } = value;
+          return [stageId, {
+            ...rest,
+            enabled: enabled.includes(stageId),
+            artifactTargetPath: path.join(directory, "stage-output"),
+            trigger: { fieldId: "fld_status", fieldName: "流程", ...TRIGGERS[stageId] },
+            ...(headings[stageId] === undefined ? {} : { documentWriteback: { anchorText: headings[stageId] } }),
+          }];
+        })),
+        upload: { ...profile.config.upload, artifactSourceMode: "driver_report", artifactSourcePath: zipSource },
+        ...(alias === LITE ? {} : { packageOptions: OPTIONS }),
+      };
+      return request(profileRoute(alias), { expectedRevision: profile.revision, config }, "PUT");
+    },
+    async enable(alias) {
+      const profile = (await request(profileRoute(alias))).body;
+      const subject = (await request(subjectRoute)).body.subject;
+      return request(`${profileRoute(alias)}/enable`, { expectedRevision: profile.revision, expectedVersion: subject.configVersion });
+    },
+  };
+}
+
+test("revision stages read under the previous stage's write-back heading", async (t) => {
+  const f = await fixture(t);
+  const saved = await f.save(EDIT, { enabled: ["initial", "first_review"], headings: { initial: "三、视频初审", first_review: "四、视频终审" } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const stages = saved.body.config.stages;
+  assert.deepEqual(stages.initial.documentWriteback, { anchorText: "三、视频初审" });
+  assert.deepEqual(stages.first_review.reviewSource, { kind: "docx_section", anchorText: "三、视频初审" });
+  assert.deepEqual(stages.final_review.reviewSource, { kind: "docx_section", anchorText: "四、视频终审" });
+  assert.equal(stages.initial.reviewSource.anchorText, "修改意见");        // the draft's own comments stay as typed
+
+  const enabled = await f.enable(EDIT);
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+  const bridge = f.synced.at(-1).stages;
+  assert.deepEqual(bridge.first_review.documentWriteback, { anchorText: "四、视频终审" });
+  assert.equal(bridge.first_review.reviewSource.anchorText, "三、视频初审");
+  assert.equal(Object.hasOwn(bridge.final_review, "documentWriteback"), false);
+});
+
+test("activation requires a heading for each enabled stage and the one before a revision", async (t) => {
+  const f = await fixture(t);
+  for (const [enabled, headings, code, stage] of [
+    [["initial"], {}, "DOCUMENT_WRITEBACK_REQUIRED", "initial"],
+    [["first_review"], { first_review: "视频终审" }, "DOCUMENT_WRITEBACK_REQUIRED", "initial"],
+    [["initial", "first_review"], { initial: "视频初审", first_review: "视频初审" }, "DOCUMENT_WRITEBACK_DUPLICATE", "first_review"],
+  ]) {
+    assert.equal((await f.save(EDIT, { enabled, headings })).status, 200);
+    const result = await f.enable(EDIT);
+    assert.equal(result.status, 409, JSON.stringify(result.body));
+    assert.equal(result.body.error.code, code);
+    assert.match(JSON.stringify(result.body.error), new RegExp(`stages\\.${stage}\\.`));
+  }
+  assert.equal(f.synced.length, 0);
+  // the stage before a revision needs a heading even when it is not enabled here
+  assert.equal((await f.save(EDIT, { enabled: ["first_review"], headings: { initial: "视频初审", first_review: "视频终审" } })).status, 200);
+  const enabled = await f.enable(EDIT);
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+});
+
+test("a package that does not declare the input keeps the fixed headings", async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.save(OLD_EDIT)).status, 200);
+  const plain = await f.enable(OLD_EDIT);
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
+  assert.equal((await f.save(OLD_EDIT, { headings: { initial: "视频初审" } })).status, 200);   // a draft may hold one
+  const refused = await f.enable(OLD_EDIT);
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.error.code, "DOCUMENT_WRITEBACK_UNSUPPORTED");
+});
+
+test("only document_edit_zip subjects may name a write-back heading", async (t) => {
+  const f = await fixture(t);
+  const lite = await f.save(LITE, { headings: { initial: "视频初审" } });
+  assert.equal(lite.status, 400, JSON.stringify(lite.body));
+  assert.equal(lite.body.error.code, "DOCUMENT_WRITEBACK_UNSUPPORTED");
+  assert.equal((await f.getProfile(LITE)).revision, 0);
+});
+
+test("write-back headings are validated by Taskboard and Bridge alike", () => {
+  const stage = (documentWriteback, enabled = true) => ({
+    enabled, trigger: { fieldId: "fld_status", fieldName: "流程", ...(enabled ? TRIGGERS.initial : { optionId: null, value: null }) },
+    videoSource: { kind: "docx_section", anchorText: "录屏" }, reviewSource: { kind: "docx_section", anchorText: "意见" },
+    audio: { mode: "video_original" }, nameSuffix: "_初稿", ...(documentWriteback === undefined ? {} : { documentWriteback }),
+  });
+  const subject = (initial) => ({
+    statusField: { fieldId: "fld_status", fieldName: "流程" }, documentField: { fieldId: "fld_document", fieldName: "素材文档" },
+    namingField: { fieldId: "fld_name", fieldName: "命名" },
+    stages: { initial, first_review: stage(undefined, false), final_review: stage(undefined, false) },
+  });
+  for (const bad of [{ anchorText: 7 }, { anchorText: "长".repeat(513) }, { anchorText: "a", path: "C:\\x" }]) {
+    assert.throws(() => validatePhasedSubjectConfig(subject(stage(bad))));
+  }
+  const ok = validatePhasedSubjectConfig(subject(stage({ anchor_text: "  视频初审 " })));
+  assert.deepEqual(ok.stages.initial.documentWriteback, { anchorText: "视频初审" });
+  assert.deepEqual(ok.stages.first_review.reviewSource, { kind: "docx_section", anchorText: "视频初审" });
+  assert.equal(Object.hasOwn(validatePhasedSubjectConfig(subject(stage(null))).stages.initial, "documentWriteback"), false);
+
+  const bridgeStage = (documentWriteback) => validateBridgeSubject({
+    subjectKey: SUBJECT, baseToken: "bas_writeback", tableId: "tbl_civics", tableName: "道法", lifecycle: "enabled", configVersion: 1,
+    ...subject(stage(documentWriteback)), packageRoute: { routeMode: "fixed", packageAlias: EDIT },
+  }).stages.initial;
+  assert.deepEqual(bridgeStage({ anchorText: "视频初审" }).documentWriteback, { anchorText: "视频初审" });
+  assert.equal(Object.hasOwn(bridgeStage(undefined), "documentWriteback"), false);
+  assert.throws(() => bridgeStage({ anchorText: "" }));
+});
+
+test("only an autoedit source manifest carries the write-back heading", () => {
+  const manifest = {
+    binding: { task_id: "t1", run_id: "r1", subject_key: SUBJECT, config_version: 1, stage_id: "initial", event_id: "e1" },
+    document: { field_id: "fld_document", url: "https://example.feishu.cn/docx/doc1", writeback_anchor_text: "视频初审" },
+    sources: { video: { kind: "docx_section", anchor_text: "录屏" }, review: { kind: "docx_section", anchor_text: "意见" }, audio: { mode: "video_original" } },
+  };
+  const edit = normalizeSourceManifest(manifest, { workflowTemplate: { id: "document_edit_zip", version: 1 } });
+  assert.equal(edit.document.writeback_anchor_text, "视频初审");
+  assert.throws(() => normalizeSourceManifest(manifest, { workflowTemplate: { id: "document_draft_zip", version: 1 } }),
+    { code: "SOURCE_MANIFEST_FIELD_UNSUPPORTED" });
+});

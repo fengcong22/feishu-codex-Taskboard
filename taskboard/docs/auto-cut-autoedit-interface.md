@@ -109,3 +109,25 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
 - 新勾上某阶段的触发选项 → 进入该阶段（登记新运行）；取消勾选 → 离开（`archive_waiting`）。
 - 勾选其他非触发选项不触发；一次同时勾上两个阶段的触发选项报 `AMBIGUOUS_STATUS_EDGE`，不登记。
 - 单选字段的规则不变。
+
+## 6. 审核文档回写位置（`documentWriteback` → `document.writeback_anchor_text`）
+
+设计见 [document-writeback-anchor-design.md](document-writeback-anchor-design.md)。
+
+- 剪辑包在 `PACKAGE-MANIFEST.json` 的 `interface.inputs` 声明 `"document_writeback_anchor"` 才启用这套逻辑；
+  Taskboard 每次需要时直接读包工作区的 manifest 判断（包卡片的 `identity.inputs` 也会列出）。
+- 学科配置每个阶段可带 `documentWriteback: { "anchorText": "视频初审" }`（去首尾空格后非空、最长 512 字，是标题文字不是路径）。
+  只有 `document_edit_zip` 学科能带，其他模板保存、导入、启用时报 `DOCUMENT_WRITEBACK_UNSUPPORTED`。
+- 初审修改、终审修改阶段的 `reviewSource` 不再人工填写：保存时 Taskboard 设为
+  `{ "kind": "docx_section", "anchorText": <上一阶段的回写标题> }`。初稿的 `reviewSource` 照旧手填。
+- 启用时，包声明了支持：每个已启用阶段都要有回写标题；初审修改或终审修改启用时，上一阶段也要有（即使它没启用）；
+  否则 `DOCUMENT_WRITEBACK_REQUIRED`。各阶段标题不能相同（`DOCUMENT_WRITEBACK_DUPLICATE`）。
+  包没有声明支持而学科填了回写标题，启用报 `DOCUMENT_WRITEBACK_UNSUPPORTED`，因此冻结的学科版本只在包支持时才带这个字段。
+- 运行时，学科版本的本阶段带了回写标题，素材清单 `document` 才多一个 `writeback_anchor_text`，计入清单哈希；
+  素材清单校验只在本模板下接受它，Lite 遇到即 `SOURCE_MANIFEST_FIELD_UNSUPPORTED`。
+- 剪辑包带着它时只按这个标题写回（精确匹配，再去编号匹配一次），找不到或多个时写
+  `blocked/feishu_write_anchor_missing` / `feishu_write_anchor_ambiguous`，不新建章节；初审、终审轮从
+  `sources.review.anchor_text` 读意见，节内只读最新版本组下方的内容。不带时按固定的“初审/终审/出片”章节名处理。
+- 页面：所选包是本模板时，「素材与阶段」每个阶段有“成片回写目录标题”；包支持时初审修改、终审修改的“剪辑意见目录标题”
+  只读，显示上一阶段的回写标题；包不支持时回写标题输入框置灰，提示“当前剪辑包版本按固定标题回写”。
+- 已启用的学科升级后要补填回写标题并重新启用，才会改用新行为；在途任务使用已冻结的学科版本，不受影响。

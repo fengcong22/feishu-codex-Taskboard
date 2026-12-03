@@ -27,7 +27,7 @@ import { decodeComposerReferenceKey } from "./composer-reference.mjs";
 import { createCloudConfigStore } from "./cloud-config.mjs";
 import { createFeishuPackageStore, PackageConfigError } from "./feishu-package-config.mjs";
 import { createFeishuPackageApi } from "./feishu-package-api.mjs";
-import { assertExecutablePackageWorkflow } from "./feishu-package-identity.mjs";
+import { assertExecutablePackageWorkflow, packageInterfaceInputs } from "./feishu-package-identity.mjs";
 import {
   PackageWorkflowError, isZipWorkflowTemplate, normalizePackageWorkflowTemplate, workflowTemplatesEqual,
 } from "../shared/feishu-package-workflow.mjs";
@@ -3807,6 +3807,12 @@ export function createTaskboardServer(options = {}) {
         ? await feishuPackages.get(alias) : (await feishuPackages.read())[alias];
       if (!record) return null;
       try { return normalizePackageWorkflowTemplate(record.workflowTemplate); } catch { return null; }
+    },
+    // Optional inputs the package declares (document_writeback_anchor), read from its manifest.
+    packageInputs: async (alias) => {
+      const record = typeof feishuPackages.get === "function"
+        ? await feishuPackages.get(alias) : (await feishuPackages.read())[alias];
+      return record ? packageInterfaceInputs(record) : [];
     },
     packageAliases: async () => (typeof feishuPackages.list === "function"
       ? (await feishuPackages.list()).filter((record) => record.state === "enabled").map((record) => record.alias)
