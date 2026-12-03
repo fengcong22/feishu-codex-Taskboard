@@ -34,6 +34,7 @@ async function fixture(t) {
     store = createFeishuWorkflowStore({ database,
       packageAliases: async () => [...packages.values()].filter((p) => p.state === "enabled").map((p) => p.alias),
       validatePackageWorkflow: async () => { if (beforeValidate) await beforeValidate(); },
+      packageZipSourceDirectory: async (alias) => packages.get(alias)?.zipSourceDirectory ?? null,
       syncSubject: async (subject, options) => {
         if (syncError) throw syncError;
         synced.push({ subject: structuredClone(subject), options });
@@ -195,6 +196,21 @@ test("activation rechecks the profile after asynchronous package validation", as
   await assert.rejects(f.enable("zip-a", a.revision, 1), (e) => e.code === "VERSION_CONFLICT");
   assert.equal((await f.store.getSubject(SUBJECT)).configVersion, 1);
   assert.equal(f.synced.length, 0);
+});
+
+test("ZIP activation freezes the package-declared source root instead of a typed one", async (t) => {
+  const f = await fixture(t);
+  const packageDirectory = path.resolve(os.tmpdir(), "zip-a-output");
+  f.packages.get("zip-a").zipSourceDirectory = packageDirectory;
+  const original = (await f.get()).config;
+  const missing = await f.put("zip-a", { ...original, upload: { ...original.upload, artifactSourceMode: "driver_report", artifactSourcePath: null } });
+  const enabled = (await f.enable("zip-a", missing.revision, 1)).body.subject;
+  assert.equal(enabled.upload.artifactSourcePath, packageDirectory);
+  assert.equal(f.synced.at(-1).subject.upload.artifactSourcePath, packageDirectory);
+
+  const stale = await f.put("zip-a", { ...original, upload: { ...original.upload, artifactSourceMode: "driver_report", artifactSourcePath: path.resolve(os.tmpdir(), "old-typed") } }, missing.revision);
+  const reEnabled = (await f.enable("zip-a", stale.revision, enabled.configVersion)).body.subject;
+  assert.equal(reEnabled.upload.artifactSourcePath, packageDirectory);
 });
 
 test("metadata refresh and disable retain independent edits to the active package profile", async (t) => {

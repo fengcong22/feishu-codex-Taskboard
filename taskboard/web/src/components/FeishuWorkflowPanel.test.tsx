@@ -2040,10 +2040,10 @@ describe("FeishuWorkflowPanel upload destinations", () => {
     return configured;
   }
 
-  function panelProps(configured: FeishuSubjectConfig) {
+  function panelProps(configured: FeishuSubjectConfig, zipSourceDirectory: string | null = null) {
     vi.mocked(listFeishuPackages).mockResolvedValueOnce([{
       alias: "Auto-cut-A", name: "Auto-Cut A", projectId: "auto-cut-a", workspacePath: null,
-      model: null, reasoningEffort: null, prompt: null, zipSourceDirectory: null,
+      model: null, reasoningEffort: null, prompt: null, zipSourceDirectory,
       maxConcurrent: 1, resourceGroups: [], state: "enabled", revision: 1, updatedAt: "2026-09-16T00:00:00.000Z",
       referenceCount: 0, references: [],
     }]);
@@ -2132,6 +2132,35 @@ describe("FeishuWorkflowPanel upload destinations", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
     await waitFor(() => expect(onSaveDraft).toHaveBeenCalledTimes(1));
     expect(onSaveDraft.mock.calls[0][1]).toMatchObject({ upload: { ...configured.upload, uploadConcurrency: 2 } });
+  });
+
+  it.each(["phased", "legacy"] as const)("uses the package ZIP directory as a read-only source root for %s subjects", async (kind) => {
+    const configured = configuredSubject(kind);
+    configured.upload = { ...configured.upload!, enqueueMode: "manual", artifactSourceMode: "driver_report", artifactSourcePath: null };
+    const onSaveDraft = vi.fn(async (_subjectKey: string, _patch: unknown) => configured);
+    render(<LegacyFeishuWorkflowPanel {...panelProps(configured, "E:\package\output")} onSaveDraft={onSaveDraft} />);
+
+    const source = await screen.findByDisplayValue("E:\package\output") as HTMLInputElement;
+    expect(source.readOnly).toBe(true);
+    expect(screen.getByRole("textbox", { name: "ZIP 来源根目录" })).toBe(source);
+    expect(screen.getByText(/由剪辑包 Auto-cut-A 提供/)).toBeTruthy();
+    const enable = screen.getByRole("button", { name: "启用" }) as HTMLButtonElement;
+    await waitFor(() => expect(enable.getAttribute("title")).not.toBe("请填写 ZIP 来源根目录"));
+
+    fireEvent.change(screen.getByRole("spinbutton", { name: "上传并发数" }), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+    await waitFor(() => expect(onSaveDraft).toHaveBeenCalledTimes(1));
+    expect(onSaveDraft.mock.calls[0][1]).toMatchObject({ upload: { artifactSourceMode: "driver_report", artifactSourcePath: "E:\package\output" } });
+  });
+
+  it("still requires a typed source root when the package declares none", async () => {
+    const configured = configuredSubject("legacy");
+    configured.upload = { ...configured.upload!, enqueueMode: "manual", artifactSourceMode: "driver_report", artifactSourcePath: null };
+    render(<LegacyFeishuWorkflowPanel {...panelProps(configured)} />);
+
+    const enable = screen.getByRole("button", { name: "启用" }) as HTMLButtonElement;
+    await waitFor(() => expect(enable.getAttribute("title")).toBe("请填写 ZIP 来源根目录"));
+    expect((screen.getByRole("textbox", { name: "ZIP 来源根目录" }) as HTMLInputElement).readOnly).toBe(false);
   });
 });
 

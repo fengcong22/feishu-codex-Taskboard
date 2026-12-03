@@ -774,6 +774,11 @@ export function FeishuWorkflowPanel({
   // Both document → ZIP templates (Lite, autoedit) edit the same stage profile.
   const isZipWorkflow = !workflowTemplate || ((workflowTemplate.id === "document_draft_zip"
     || workflowTemplate.id === "document_edit_zip") && workflowTemplate.version === 1);
+  // The ZIP directory the selected package already declares. When present it is
+  // the subject's source root: shown read-only and saved as-is, never retyped.
+  const packageZipSourceDirectory = isZipWorkflow && selectedPackage?.zipSourceDirectory?.trim()
+    ? selectedPackage.zipSourceDirectory
+    : null;
   const profileTemplateId = isZipWorkflow ? "document_draft_zip" : workflowTemplate.id;
   const profileKey = JSON.stringify([selected?.subjectKey, editingAlias, profileTemplateId, workflowTemplate?.version ?? 1]);
   const selectedProfileKeyRef = useRef(profileKey);
@@ -980,7 +985,7 @@ export function FeishuWorkflowPanel({
             ? "只能启用已启用状态的 Auto-Cut 包"
             : subjectForm.artifactSourceMode === "watch_directory"
               ? "该 ZIP 获取方式将在后续开放"
-              : subjectForm.artifactSourceMode === "driver_report" && !subjectForm.artifactSourcePath.trim()
+              : subjectForm.artifactSourceMode === "driver_report" && !packageZipSourceDirectory && !subjectForm.artifactSourcePath.trim()
                 ? "请填写 ZIP 来源根目录"
                 : !phased && subjectForm.enqueueMode === "automatic" && !subjectForm.targetPath.trim()
                   ? "请填写上传路径"
@@ -1428,7 +1433,7 @@ export function FeishuWorkflowPanel({
           artifactSourceMode: subjectForm.artifactSourceMode,
           artifactSourcePath: subjectForm.artifactSourceMode === "manual_select"
             ? null
-            : subjectForm.artifactSourcePath || null,
+            : packageZipSourceDirectory ?? (subjectForm.artifactSourcePath || null),
           enqueueMode: subjectForm.enqueueMode,
           targetId: subjectForm.targetId || null,
           targetPath: subjectForm.targetPath || null,
@@ -2012,7 +2017,11 @@ export function FeishuWorkflowPanel({
             <div className="feishu-settings-grid">
               <label>ZIP 获取方式<select value={subjectForm.artifactSourceMode} onChange={(event) => setSubjectForm({ ...subjectForm, artifactSourceMode: event.target.value as SubjectForm["artifactSourceMode"] })}><option value="manual_select">手动选择</option><option value="watch_directory" disabled>监控目录（后续）</option><option value="driver_report">Auto-Cut 上报</option></select></label>
               <label>上传入队<select value={subjectForm.enqueueMode} onChange={(event) => setSubjectForm({ ...subjectForm, enqueueMode: event.target.value as SubjectForm["enqueueMode"] })}><option value="manual">手动</option><option value="automatic">自动</option></select></label>
-              <label className="feishu-settings-wide">ZIP 来源根目录<input value={subjectForm.artifactSourcePath} disabled={subjectForm.artifactSourceMode === "manual_select"} onChange={(event) => setSubjectForm({ ...subjectForm, artifactSourcePath: event.target.value })} /></label>
+              <label className="feishu-settings-wide">ZIP 来源根目录{packageZipSourceDirectory
+                ? <input value={packageZipSourceDirectory} readOnly disabled={subjectForm.artifactSourceMode === "manual_select"} aria-describedby="feishu-zip-source-hint" />
+                : <input value={subjectForm.artifactSourcePath} disabled={subjectForm.artifactSourceMode === "manual_select"} onChange={(event) => setSubjectForm({ ...subjectForm, artifactSourcePath: event.target.value })} />}
+              </label>
+              {packageZipSourceDirectory && <small id="feishu-zip-source-hint" className="feishu-settings-wide">由剪辑包 {selectedPackage?.alias} 提供，在“剪辑包”管理中修改</small>}
               <label>上传并发数<input type="number" min={1} step={1} value={subjectForm.uploadConcurrency} onChange={(event) => setSubjectForm({ ...subjectForm, uploadConcurrency: event.target.value })} /></label>
               {!phased && <label className="feishu-settings-wide">上传路径<input value={subjectForm.targetPath} onChange={(event) => setSubjectForm({ ...subjectForm, targetPath: event.target.value })} /></label>}
             </div>

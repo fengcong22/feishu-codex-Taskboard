@@ -3808,6 +3808,12 @@ export function createTaskboardServer(options = {}) {
       if (!record) return null;
       try { return normalizePackageWorkflowTemplate(record.workflowTemplate); } catch { return null; }
     },
+    // Packages that declare their ZIP output directory supply the subject's source root.
+    packageZipSourceDirectory: async (alias) => {
+      const record = typeof feishuPackages.get === "function"
+        ? await feishuPackages.get(alias) : (await feishuPackages.read())[alias];
+      return record?.zipSourceDirectory ?? record?.artifactSourcePath ?? null;
+    },
     packageAliases: async () => (typeof feishuPackages.list === "function"
       ? (await feishuPackages.list()).filter((record) => record.state === "enabled").map((record) => record.alias)
       : Object.keys(await feishuPackages.read()).filter((alias) => alias)),
