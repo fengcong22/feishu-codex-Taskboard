@@ -1036,6 +1036,27 @@ function phasedSubjectErrors(subject, metadata, table) {
         errors.push(error);
       }
     }
+    // Validate the optional reviseTrigger on the initial stage.
+    if (stageId === "initial" && stage.reviseTrigger !== undefined) {
+      const revise = stage.reviseTrigger;
+      const reviseKey = JSON.stringify([revise.fieldId, revise.optionId]);
+      if (seen.has(reviseKey)) {
+        const error = configurationChanged("initial stage reviseTrigger must use a unique option");
+        error.path = "stages.initial.reviseTrigger.optionId";
+        errors.push(error);
+      }
+      seen.add(reviseKey);
+      if (optionsUsable) {
+        const reviseMatches = options.filter((option) => (
+          option.id === revise.optionId && option.name === revise.value
+        ));
+        if (reviseMatches.length !== 1) {
+          const error = configurationChanged("initial.reviseTrigger option is missing or changed");
+          error.path = "stages.initial.reviseTrigger.optionId";
+          errors.push(error);
+        }
+      }
+    }
   }
   errors.push(...phasedAttachmentErrors(subject, metadata));
   return errors;

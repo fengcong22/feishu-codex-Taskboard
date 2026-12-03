@@ -3273,7 +3273,10 @@ export function createTaskboardServer(options = {}) {
     if (!rerunParent && (
       stageStatusField?.fieldId !== event.statusFieldId
       || stage.trigger?.fieldId !== event.statusFieldId
-      || stage.trigger?.optionId !== event.afterOptionId
+      || (
+        stage.trigger?.optionId !== event.afterOptionId
+        && !(binding.stageId === "initial" && stage.reviseTrigger?.optionId === event.afterOptionId)
+      )
       || event.beforeOptionId === event.afterOptionId
     )) {
       throw new ApiError(409, "FEISHU_STAGE_BINDING_MISMATCH", "The Feishu status edge does not match the configured stage");

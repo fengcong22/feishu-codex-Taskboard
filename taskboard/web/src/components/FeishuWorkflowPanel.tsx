@@ -543,10 +543,28 @@ function reconcileFormMetadata(
             fieldName: stageFieldMissing ? "" : stageField?.fieldName ?? stage.trigger.fieldName,
             optionId: stageOptionMissing ? null : stage.trigger.optionId,
             value: stageOptionMissing ? "" : stageOption?.name ?? stage.trigger.value,
-        },
-        videoSource,
-        audio,
-      }];
+          },
+          ...(stage.reviseTrigger !== undefined && stage.reviseTrigger !== null
+            ? (() => {
+                const reviseOption = uniqueMetadataOption(stageField, stage.reviseTrigger.optionId);
+                const reviseMissing = stageFieldMissing || (Boolean(stageField) && (
+                  metadataOptionIsMissing(stageField, stage.reviseTrigger.optionId)
+                  || metadataOptionRequiresReselection(stageField, stage.reviseTrigger.optionId, stage.reviseTrigger.value, previousFields)
+                ));
+                return {
+                  reviseTrigger: {
+                    ...stage.reviseTrigger,
+                    fieldId: stageFieldMissing ? null : stage.trigger.fieldId,
+                    fieldName: stageFieldMissing ? "" : stageField?.fieldName ?? stage.reviseTrigger.fieldName,
+                    optionId: reviseMissing ? null : stage.reviseTrigger.optionId,
+                    value: reviseMissing ? "" : reviseOption?.name ?? stage.reviseTrigger.value,
+                  },
+                };
+              })()
+            : stage.reviseTrigger === null ? { reviseTrigger: null } : {}),
+          videoSource,
+          audio,
+        }];
     })) as FeishuStageConfigMap
     : null;
   const delivery = form.delivery ? structuredClone(form.delivery) : null;
@@ -1439,7 +1457,14 @@ export function FeishuWorkflowPanel({
           reviewStatusField: { fieldId: subjectForm.reviewStatusFieldId || null, fieldName: subjectForm.reviewStatusFieldName || null },
           documentField: { fieldId: subjectForm.documentFieldId || null, fieldName: subjectForm.documentFieldName || null },
           namingField: { fieldId: subjectForm.namingFieldId || null, fieldName: subjectForm.namingFieldName || null },
-          stages: subjectForm.stages,
+          stages: Object.fromEntries(Object.entries(subjectForm.stages).map(([stageId, stage]) => {
+            const { reviseTrigger, ...rest } = stage as FeishuStageConfig;
+            // Omit reviseTrigger entirely when null/undefined so the server
+            // treats it as "not configured" rather than an unknown field.
+            return [stageId, reviseTrigger
+              ? { ...rest, reviseTrigger }
+              : rest];
+          })),
         } : {}),
         ...(subjectForm.stages ? { delivery: subjectForm.delivery } : {}),
         // Only document_edit_zip packages carry options; a profile for any other package omits them.
@@ -2043,6 +2068,7 @@ export function FeishuWorkflowPanel({
               onAudioChange={(audio, draft) => updateStageAudio(stageId, audio, draft)}
               validationErrors={phasedValidationErrors.filter((error) => error.startsWith(PHASE_LABELS[stageId]))}
               showArtifactTargetPath={!subjectForm.delivery}
+              enableReviseTrigger={stageId === "initial" && isEditWorkflow}
             />)}
           </div>
         </section> : <section className="feishu-config-card feishu-tab-empty" aria-label="素材与阶段"><p>当前单阶段流程没有独立素材与阶段设置。</p></section>}
