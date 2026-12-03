@@ -71,6 +71,7 @@ import {
   createFinalDirectoryEnsurer,
 } from "./feishu-directory-operation.mjs";
 import { prepareFeishuRunInputs, resolveFeishuPackageSourceDirectory } from "./feishu-run-inputs.mjs";
+import { checkSourceRoot } from "./feishu-source-folder.mjs";
 import { canonicalJson } from "./feishu-source-manifest.mjs";
 import { stageRegistrationOrigin } from "./feishu-deleted-event.mjs";
 import { createVmApprovalStore } from "./vm-approval-store.mjs";
@@ -6663,6 +6664,22 @@ export function createTaskboardServer(options = {}) {
           return sendJson(response, 200, { setting });
         }
         return methodNotAllowed(response, ["GET", "PUT"]);
+      }
+      if (pathname === "/api/local/settings/source-root-check") {
+        // Screen + camera mode: can this computer open a source path the subject typed in?
+        // Read-only (one realpath + one directory listing), loopback web requests only.
+        assertLocalSettingsRequest();
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        const input = await readLocalSettingsJson();
+        assertAllowedKeys(input, new Set(["path"]));
+        if (typeof input.path !== "string" || input.path.length > 1024) {
+          throw new ApiError(400, "INVALID_PATH", "path must be a string of at most 1024 characters");
+        }
+        const result = await checkSourceRoot(input.path);
+        return sendJson(response, 200, { result: {
+          ok: result.ok, code: result.code ?? null, message: result.message,
+          realPath: result.realPath ?? null, folders: result.entries ?? null,
+        } });
       }
       if (pathname === "/api/local/autocut/packages"
         || pathname.startsWith("/api/local/autocut/packages/")) {

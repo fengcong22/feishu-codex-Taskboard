@@ -2,6 +2,7 @@ import { mkdir, realpath, stat, writeFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { assertPackageWorkflowExecutable } from "../shared/feishu-package-workflow.mjs";
 import { isEditPackageTemplate, manifestPackageOptions, sourceFolderOptions } from "../shared/feishu-package-options.mjs";
+import { findLessonFolder } from "./feishu-source-folder.mjs";
 
 import {
   createSourceManifest,
@@ -102,47 +103,31 @@ function packageOptionsFor(workflowTemplate, subjectVersion) {
 }
 
 /**
- * The run's video source. A document_edit_zip subject that configured the source folder field uses
- * the lesson's folder when the record gives one; otherwise (or for other templates) the stage's
- * configured source, unchanged. The folder's real path (links and junctions expanded) must lie
- * strictly inside one configured source root; autoedit checks it again on its side.
+ * The run's video source. A document_edit_zip subject with the screen + camera mode on takes the
+ * lesson's folder: the record's folder-name field names it, and it is looked up under the
+ * subject's source paths (`findLessonFolder`). A record that names no folder, or one that is not
+ * found, blocks the run rather than falling back. With the mode off (or another template) the
+ * stage's configured source is used, unchanged. autoedit checks the folder again on its side.
  */
 export async function videoSourceFor({ workflowTemplate, subjectVersion, stage, controlledContext }) {
   const fallback = () => sourceToManifest(stage.videoSource ?? stage.video_source, "videoSource");
   if (!isEditPackageTemplate(workflowTemplate)) return fallback();
-  const raw = controlledContext?.sourceFolderValue;
-  const value = typeof raw === "string" ? raw.trim().replace(/^"(.*)"$/u, "$1").trim() : "";
   const configured = sourceFolderOptions(subjectVersion?.packageOptions);
-  if (!value) return fallback();
-  if (!configured) {
-    if (subjectVersion?.packageOptions?.sourceFolderField) {
-      throw fail("source_folder_not_configured", "The subject has no source roots configured");
-    }
-    return fallback();
+  if (!configured) return fallback();
+  if (!configured.field || !configured.roots) {
+    throw fail("source_folder_not_configured",
+      "录屏 + 实拍模式还没有选素材文件夹命名字段或填素材路径，请在学科配置里补全");
   }
-  if (!path.isAbsolute(value)) throw fail("source_folder_missing", "The source folder must be a full path");
-  let real;
-  try {
-    real = await realpath(value);
-    if (!(await stat(real)).isDirectory()) throw new Error("not a directory");
-  } catch {
-    throw fail("source_folder_missing", "The source folder does not exist or is not a folder");
-  }
-  for (const root of configured.roots) {
-    let rootReal;
-    try { rootReal = await realpath(root.path); } catch { continue; }
-    const relative = path.relative(rootReal, real);
-    if (relative !== "" && !path.isAbsolute(relative) && relative.split(/[\\/]/u)[0] !== "..") {
-      return {
-        kind: "folder",
-        field_id: configured.field.fieldId,
-        root_id: root.id,
-        root_path: root.path,
-        resolved_path: real,
-      };
-    }
-  }
-  throw fail("source_folder_outside_root", "The source folder is not inside any configured source root");
+  const { root, resolvedPath } = await findLessonFolder({
+    roots: configured.roots, rawName: controlledContext?.sourceFolderValue,
+  });
+  return {
+    kind: "folder",
+    field_id: configured.field.fieldId,
+    root_id: root.id,
+    root_path: root.path,
+    resolved_path: resolvedPath,
+  };
 }
 
 function stageFor(origin, subjectVersion) {

@@ -467,9 +467,11 @@ export interface FeishuPackageOptions {
   defaultSfx: boolean | null;
   bgm: boolean | null;
   preset: FeishuPackagePreset | null;
-  /** Optional: the record field holding a lesson's material folder (a screen + camera lesson). */
+  /** Optional: the screen + camera mode; the two settings below only apply while it is on. */
+  screenCamera?: boolean | null;
+  /** The record field whose value names a lesson's material folder. */
   sourceFolderField?: { fieldId: string; fieldName: string } | null;
-  /** Optional: the NAS roots a lesson's material folder must lie inside. */
+  /** The material paths (typed in by hand) the lesson's folder is looked up under by name. */
   sourceRoots?: Array<{ id: string; path: string }> | null;
 }
 

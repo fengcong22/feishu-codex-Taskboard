@@ -385,9 +385,9 @@ export function createFeishuControlledContextReader({ client, searchNaming = nul
         namingValueUnique = false;
       }
     }
-    // Only a subject that configured the source folder field carries the key, so older
-    // controlled contexts (and their duplicate-event comparison) stay unchanged.
-    const folderField = table?.packageOptions?.sourceFolderField;
+    // Only a subject with the screen + camera mode on carries the key (the lesson's folder name),
+    // so older controlled contexts (and their duplicate-event comparison) stay unchanged.
+    const folderField = table?.packageOptions?.screenCamera === true ? table.packageOptions.sourceFolderField : null;
     if (folderField?.fieldId) {
       return { documentLinks, namingDisplayValue, namingValueUnique, courseName,
         sourceFolderValue: sourceFolderText(configuredFieldValue(fields, folderField)) };
