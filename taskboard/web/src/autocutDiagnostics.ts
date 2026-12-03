@@ -50,6 +50,74 @@ register(["AUTOCUT_ARTIFACT_REPORT_FAILED", "AUTOCUT_ARTIFACT_REPORT_TIMEOUT", "
 register(["autocut_result_missing"], "剪辑包没有提交本次运行的结果回执，尚不能确定具体失败原因。", ["打开本次日志，查看最后一条失败信息；缺少回执本身无法判断是素材、授权还是执行环境问题。", "若日志显示剪辑已经完成，请在剪辑包工作区检查结果回执的生成与上报。"]);
 register(["autocut_result_invalid", "autocut_package_receipt_invalid", "autocut_package_receipt_missing", "autocut_artifact_missing", "AUTOCUT_RUN_BINDING_MISMATCH"], "本次产物或结果回执未通过校验。", ["在剪辑包工作区检查当前运行的结果回执、ZIP 与运行绑定是否一致，并查看对应校验错误。"], "修复剪辑包的结果输出或上报后重试；不要用上一轮产物替代本次结果。");
 
+// Codes the auto-cut-autoedit package itself writes into its result receipt (2026-12-03): without
+// these the panel could only say “未记录可识别错误码” for the failures an editor actually meets.
+register(["source_manifest_invalid", "source_manifest_binding_mismatch", "source_manifest_digest_mismatch"],
+  "剪辑包的素材清单没通过校验：来源字段、绑定或清单哈希不一致。",
+  ["检查学科配置里文档字段、录屏来源（文档章节／表格附件／素材文件夹）和录音字段是否都选对了。",
+   "若刚改过学科配置，用「按当前配置重新执行」重新生成一轮，不要沿用上一轮任务。"]);
+register(["package_options_missing", "package_options_invalid"],
+  "学科的剪辑开关不完整或取值不对。",
+  ["在学科配置里把「默认音效」「BGM」「自动剪辑」都设成明确的开或关，再重试。"]);
+register(["source_download_failed"],
+  "下载原片或配音失败：飞书接口被拒或附件不可读。",
+  ["确认飞书 CLI 已登录且授权了 base:record:read（取表格附件时需要），登录后重试。",
+   "确认 PMO 记录里「录屏」「录音」字段各只有一个文件且能打开。"],
+  "恢复飞书授权或修正附件后重试；重复点击通常仍是同一个失败。");
+register(["source_invalid", "voice_invalid", "source_ambiguous", "source_missing"],
+  "原片或配音文件不可用：读不出来、缺少画面或声音，或一个字段里有多个文件。",
+  ["检查 PMO 记录里对应字段的附件是否完整、是否能正常播放，字段里只留一个文件。"]);
+register(["audio_mode_unsupported", "audio_duration_mismatch"],
+  "音频来源不受支持，或配音与录屏时长相差超过容差（默认 3 秒）。",
+  ["确认学科配置的音频方式是「视频原声」或「另录配音」。",
+   "另录配音时核对 PMO 的「录音」与「录屏」是否同一节课；相差过大时剪辑会停下而不是硬剪。"]);
+register(["source_folder_outside_root"],
+  "素材文件夹不在学科配置的素材根目录里。",
+  ["把素材放到学科配置的素材根目录下，或先调整根目录配置再重试。"]);
+register(["source_pair_failed", "source_sync_review_required"],
+  "录屏与配音合成失败，或声画对不齐需要先确认。",
+  ["打开本次日志查看合成/对齐结果；确认配音与录屏是同一遍讲解，再重试。"]);
+register(["sfx_library_missing"],
+  "学科开了默认音效，但本机没有可用的音效库。",
+  ["在剪辑包安装时用 --sfx-library 指定音效库目录，或关掉该学科的「默认音效」。"]);
+register(["lite_checkout_invalid", "data_root_missing"],
+  "底层 Lite 版本不对，或本机没配置课程数据目录。",
+  ["检查剪辑包部署里的 Lite 版本与本机设置中的课程数据目录。"]);
+register(["package_exists", "package_directory_missing", "package_path_invalid", "package_path_mismatch",
+  "package_name_mismatch", "package_invalid"],
+  "ZIP 输出路径不可用：同名文件已存在、目录不存在或名称与成片不一致。",
+  ["先核对输出目录里是否已有同名 ZIP；确认后移走旧文件，再重新执行。"],
+  "处理输出目录后重试；剪辑包不会覆盖已存在的 ZIP。");
+register(["execution_input_invalid"],
+  "本次运行的输入（成片名称等）无效。",
+  ["检查 PMO 的命名字段是否为空或含非法字符。"]);
+register(["no_comments", "no_editor_notes"],
+  "这一轮没有读到需要处理的意见。",
+  ["初稿请确认审核文档里意见章节有内容；修改轮请确认最新表格的「剪辑备注」已填写。"]);
+register(["previous_stage_missing", "previous_round_invalid", "rerun_request_invalid"],
+  "缺少上一阶段或上一轮的版本，无法在此基础上继续。",
+  ["先跑完初稿再跑初审／终审；重剪请求只支持初稿阶段。"]);
+register(["deliverable_missing", "edit_failed", "internal_error"],
+  "剪辑过程中出错，或没有生成成片／工程。",
+  ["打开本次日志查看最后一条错误；若是素材或授权问题按对应条目处理后重试。"],
+  "先看日志定位，再决定是否重试；同样的输入重复重试通常仍是同一个错误。");
+register(["course_busy"],
+  "同一节课还有一轮在跑。",
+  ["等正在跑的那一轮结束再触发；不要同时开两轮。"]);
+register(["feishu_read_failed", "feishu_write_failed"],
+  "读写飞书文档失败。",
+  ["检查运行 Taskboard 的账户所用飞书 CLI 的登录状态与文档权限，以及文档里的阶段标题是否完整。"]);
+register(["AUTOCUT_CURRENT_CONFIG_UNAVAILABLE", "AUTOCUT_RERUN_NOT_ALLOWED", "AUTOCUT_RERUN_BINDING_MISMATCH",
+  "STAGE_DISABLED"],
+  "当前启用的配置不允许这次重新执行。",
+  ["确认学科配置已启用、来源学科与剪辑包没变、该阶段仍开着，然后刷新页面再点重新执行。"]);
+register(["AUTOCUT_SUBJECT_SNAPSHOT_MISSING", "AUTOCUT_PACKAGE_SNAPSHOT_MISSING", "AUTOCUT_PACKAGE_SOURCE_UNAVAILABLE"],
+  "任务记录的学科配置或剪辑包快照不存在。",
+  ["在学科配置里重新保存一次并启用，再重新触发；仍失败时核对剪辑包是否启用。"]);
+register(["PACKAGE_MODEL_UNAVAILABLE"],
+  "剪辑包卡片上配置的模型或推理强度不可用。",
+  ["在 Auto-Cut 包卡片上重新选择模型与推理强度后重试。"]);
+
 const GENERIC_CODES = new Set(["autocut_failed", "autocut_process_failed", "autocut_run_blocked"]);
 
 /** Use closed code/phase dictionaries; never interpret or copy runtime error text. */
