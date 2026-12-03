@@ -39,7 +39,7 @@ import { packageDisplayName } from "../feishuPackageDisplay";
 import { RefreshIcon } from "./SemanticIcons";
 import { useFeishuConfigurationLayout } from "./useFeishuConfigurationLayout";
 import { FeishuVmPmoWorkflowEditor, type VmPmoDraftCache } from "./FeishuVmPmoWorkflowEditor";
-import { FeishuPackageOptionsEditor, packageOptionsIncompleteReason } from "./FeishuPackageOptionsEditor";
+import { FeishuPackageOptionsEditor, packageOptionsForSave, packageOptionsIncompleteReason, packageOptionsSaveError } from "./FeishuPackageOptionsEditor";
 
 export interface FeishuWorkflowPanelProps {
   catalog: FeishuBaseCatalog[];
@@ -975,6 +975,8 @@ export function FeishuWorkflowPanel({
                     ? phasedValidationErrors[0]
                     : isEditWorkflow && packageOptionsIncompleteReason(subjectForm.packageOptions)
                       ? packageOptionsIncompleteReason(subjectForm.packageOptions)!
+                    : isEditWorkflow && packageOptionsSaveError(subjectForm.packageOptions)
+                      ? packageOptionsSaveError(subjectForm.packageOptions)!
                     : namingFieldTypeWarning
                       ? namingFieldTypeWarning
                     : courseNamingBindingWarning
@@ -1426,7 +1428,7 @@ export function FeishuWorkflowPanel({
         } : {}),
         ...(subjectForm.stages ? { delivery: subjectForm.delivery } : {}),
         // Only document_edit_zip packages carry options; a profile for any other package omits them.
-        ...(isEditWorkflow && subjectForm.packageOptions ? { packageOptions: subjectForm.packageOptions } : {}),
+        ...(isEditWorkflow && subjectForm.packageOptions ? { packageOptions: packageOptionsForSave(subjectForm.packageOptions) } : {}),
       };
       if (!profileMode) {
         const subject = await (onSaveDraft ? onSaveDraft(selected.subjectKey, patch) : saveFeishuWorkflowDraft(selected.subjectKey, patch));
@@ -1964,6 +1966,7 @@ export function FeishuWorkflowPanel({
         {isEditWorkflow && <FeishuPackageOptionsEditor
           value={subjectForm.packageOptions}
           disabled={busy || (!selectedPackage && !onSaveDraft && !onEnable)}
+          fields={triggerFields}
           onChange={(packageOptions) => setSubjectForm({ ...subjectForm, packageOptions })}
         />}
         {!phased && <fieldset className="feishu-config-card" disabled={busy || (!selectedPackage && !onSaveDraft && !onEnable)}>

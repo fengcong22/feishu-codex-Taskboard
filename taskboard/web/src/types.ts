@@ -467,6 +467,10 @@ export interface FeishuPackageOptions {
   defaultSfx: boolean | null;
   bgm: boolean | null;
   preset: FeishuPackagePreset | null;
+  /** Optional: the record field holding a lesson's material folder (a screen + camera lesson). */
+  sourceFolderField?: { fieldId: string; fieldName: string } | null;
+  /** Optional: the NAS roots a lesson's material folder must lie inside. */
+  sourceRoots?: Array<{ id: string; path: string }> | null;
 }
 
 export interface FeishuPackageWorkflowDraft<Config = FeishuVmPmoWorkflowConfig> {

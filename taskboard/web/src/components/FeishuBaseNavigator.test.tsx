@@ -203,4 +203,36 @@ describe("FeishuBaseNavigator subscriptions", () => {
     await waitFor(() => expect(unsubscribeFeishuBase).toHaveBeenCalledWith("bas_subscription"));
     await waitFor(() => expect(screen.getByText("事件未订阅")).toBeTruthy());
   });
+
+  it("opens the Feishu table link from the subject menu", async () => {
+    vi.mocked(getFeishuBaseSubscription).mockResolvedValue({ subscribed: true });
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    renderNavigator([{ ...base, sourceUrlLabel: "https://example.feishu.cn/base/bas_subscription" }]);
+    await waitFor(() => expect(screen.getByText("事件已订阅")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "管理 已启用学科" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "在飞书中打开表格" }));
+
+    expect(open).toHaveBeenCalledWith(
+      "https://example.feishu.cn/base/bas_subscription?table=tbl_enabled",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  it("opens the Base link without a table parameter from the Base menu", async () => {
+    vi.mocked(getFeishuBaseSubscription).mockResolvedValue({ subscribed: true });
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    renderNavigator([{ ...base, sourceUrlLabel: "https://example.feishu.cn/wiki/wik_original?from=copy#frag" }]);
+    await waitFor(() => expect(screen.getByText("事件已订阅")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "管理 订阅测试表" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "在飞书中打开" }));
+
+    expect(open).toHaveBeenCalledWith(
+      "https://example.feishu.cn/wiki/wik_original",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
 });

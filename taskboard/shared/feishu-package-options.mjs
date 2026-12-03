@@ -10,6 +10,51 @@ export const PACKAGE_OPTION_PRESETS = Object.freeze(["politics-fine", "civics-me
 const SWITCHES = Object.freeze(["selfEdit", "defaultSfx", "bgm"]);
 const KEYS = Object.freeze([...SWITCHES, "preset"]);
 const MANIFEST_KEYS = Object.freeze({ selfEdit: "self_edit", defaultSfx: "default_sfx", bgm: "bgm", preset: "preset" });
+// Optional: the PMO text field holding a lesson's source folder and the NAS roots it must lie in.
+// Not decided yet (2026-12-01), so never required to enable; an absent or null value is dropped
+// so older subject snapshots stay byte-identical.
+const OPTIONAL_KEYS = Object.freeze(["sourceFolderField", "sourceRoots"]);
+const FIELD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/u;
+const ROOT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+const MAX_SOURCE_ROOTS = 16;
+const MAX_SUBJECT_NAME = 180;
+
+function absolutePath(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 1024 && !value.includes("\0")
+    && (/^[A-Za-z]:[\\/]/u.test(value) || /^\\\\[^\\/]+[\\/][^\\/]+/u.test(value) || value.startsWith("/"));
+}
+
+function normalizeSourceFolderField(value) {
+  const name = "packageOptions.sourceFolderField";
+  if (value === null || value === undefined) return null;
+  if (!plainObject(value) || Object.keys(value).some((key) => !["fieldId", "fieldName"].includes(key))
+    || typeof value.fieldId !== "string" || !FIELD_ID.test(value.fieldId)
+    || typeof value.fieldName !== "string" || !value.fieldName.trim() || value.fieldName.length > 256) {
+    throw new PackageOptionsError("INVALID_FIELD", `${name} must be { fieldId, fieldName } or null`, name);
+  }
+  return { fieldId: value.fieldId, fieldName: value.fieldName.trim() };
+}
+
+function normalizeSourceRoots(value) {
+  const name = "packageOptions.sourceRoots";
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value) || value.length > MAX_SOURCE_ROOTS) {
+    throw new PackageOptionsError("INVALID_FIELD", `${name} must be a list of at most ${MAX_SOURCE_ROOTS} roots`, name);
+  }
+  const ids = new Set();
+  const roots = value.map((root, index) => {
+    const where = `${name}[${index}]`;
+    const rootPath = typeof root?.path === "string" ? root.path.trim() : root?.path;
+    if (!plainObject(root) || Object.keys(root).some((key) => !["id", "path"].includes(key))
+      || typeof root.id !== "string" || !ROOT_ID.test(root.id) || !absolutePath(rootPath)) {
+      throw new PackageOptionsError("INVALID_FIELD", `${where} must be { id, path } with an absolute path`, where);
+    }
+    if (ids.has(root.id)) throw new PackageOptionsError("INVALID_FIELD", `${where}.id is repeated`, `${where}.id`);
+    ids.add(root.id);
+    return { id: root.id, path: rootPath };
+  });
+  return roots.length ? roots : null;
+}
 
 export class PackageOptionsError extends Error {
   constructor(code, message, path = "packageOptions") {
@@ -35,7 +80,7 @@ export function isEditPackageTemplate(template) {
  */
 export function normalizePackageOptions(value, { requireComplete = false } = {}) {
   if (!plainObject(value)) throw new PackageOptionsError("INVALID_FIELD", "packageOptions must be an object");
-  const unknown = Object.keys(value).find((key) => !KEYS.includes(key));
+  const unknown = Object.keys(value).find((key) => !KEYS.includes(key) && !OPTIONAL_KEYS.includes(key));
   if (unknown) throw new PackageOptionsError("UNKNOWN_FIELD", `packageOptions.${unknown} is not supported`, `packageOptions.${unknown}`);
   const result = {};
   for (const key of SWITCHES) {
@@ -50,6 +95,10 @@ export function normalizePackageOptions(value, { requireComplete = false } = {})
     throw new PackageOptionsError("INVALID_FIELD", "packageOptions.preset is not supported", "packageOptions.preset");
   }
   result.preset = preset;
+  const sourceFolderField = normalizeSourceFolderField(value.sourceFolderField);
+  if (sourceFolderField) result.sourceFolderField = sourceFolderField;
+  const sourceRoots = normalizeSourceRoots(value.sourceRoots);
+  if (sourceRoots) result.sourceRoots = sourceRoots;
   if (requireComplete) {
     const missing = KEYS.find((key) => result[key] === null);
     if (missing) {
@@ -60,15 +109,26 @@ export function normalizePackageOptions(value, { requireComplete = false } = {})
 }
 
 /** The manifest's `package_options` from a subject snapshot's complete `packageOptions`. */
-export function manifestPackageOptions(packageOptions) {
+export function manifestPackageOptions(packageOptions, { subjectName } = {}) {
   const options = normalizePackageOptions(packageOptions, { requireComplete: true });
-  return Object.fromEntries(KEYS.map((key) => [MANIFEST_KEYS[key], options[key]]));
+  const result = Object.fromEntries(KEYS.map((key) => [MANIFEST_KEYS[key], options[key]]));
+  // The table name gives autoedit the subject (series still comes from the course name).
+  const name = typeof subjectName === "string" ? subjectName.trim() : "";
+  if (name && name.length <= MAX_SUBJECT_NAME && !name.includes("\0")) result.subject_name = name;
+  return result;
+}
+
+/** The subject's source folder settings, or null while either half is not configured. */
+export function sourceFolderOptions(packageOptions) {
+  const options = normalizePackageOptions(packageOptions ?? {}, { requireComplete: false });
+  if (!options.sourceFolderField || !options.sourceRoots) return null;
+  return { field: options.sourceFolderField, roots: options.sourceRoots };
 }
 
 /** Validate a manifest's `package_options`: exactly the four keys, all set. */
 export function normalizeManifestPackageOptions(value) {
   if (!plainObject(value)) throw new PackageOptionsError("INVALID_FIELD", "package_options must be an object", "package_options");
-  const allowed = Object.values(MANIFEST_KEYS);
+  const allowed = [...Object.values(MANIFEST_KEYS), "subject_name"];
   const unknown = Object.keys(value).find((key) => !allowed.includes(key));
   if (unknown) throw new PackageOptionsError("UNKNOWN_FIELD", `package_options.${unknown} is unsupported`, `package_options.${unknown}`);
   const result = {};
@@ -83,5 +143,12 @@ export function normalizeManifestPackageOptions(value) {
     throw new PackageOptionsError("INVALID_FIELD", "package_options.preset is invalid", "package_options.preset");
   }
   result.preset = value.preset;
+  if (Object.hasOwn(value, "subject_name")) {
+    const name = value.subject_name;
+    if (typeof name !== "string" || !name.trim() || name !== name.trim() || name.length > MAX_SUBJECT_NAME || name.includes("\0")) {
+      throw new PackageOptionsError("INVALID_FIELD", "package_options.subject_name is invalid", "package_options.subject_name");
+    }
+    result.subject_name = name;
+  }
   return result;
 }

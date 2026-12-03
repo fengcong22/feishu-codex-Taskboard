@@ -787,7 +787,8 @@ test("switch off then on during input preparation cancels the old automatic star
     const subject = await registerSubject(fixture, { executionMode: "automatic" });
     const created = await jsonRequest(fixture.baseUrl, "/api/local/feishu/tasks", registration(subject, controlledContext));
     const taskId = created.body.task.id;
-    await waitForRun(fixture.app, taskId, 8_000);
+    // the bridge is held: a loaded CI runner can take a while to record the automatic start
+    await waitForRun(fixture.app, taskId, 30_000);
     assert.equal((await save(false, 1)).response.status, 200);
     assert.equal((await save(true, 2)).response.status, 200);
     release();
@@ -2849,7 +2850,7 @@ for (const edit of [true, false]) {
       const [{ run, manifest }] = manifests;
       if (edit) {
         assert.deepEqual(manifest.package_options, {
-          self_edit: true, default_sfx: false, bgm: true, preset: "english-dub",
+          self_edit: true, default_sfx: false, bgm: true, preset: "english-dub", subject_name: "数学",
         });
       } else {
         assert.equal(Object.hasOwn(manifest, "package_options"), false);

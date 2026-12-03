@@ -206,6 +206,8 @@ type PanState = {
   startY: number;
   startScrollLeft: number;
   startScrollTop: number;
+  /** Horizontal board offset for gestures that begin inside a column. */
+  startBoardScrollLeft?: number;
   captured: boolean;
 };
 
@@ -309,10 +311,10 @@ function UnifiedWorkflowColumn({
   onOpenConversation: (conversation: TaskConversationItem) => void;
   onColumnScrollRef?: (stage: UnifiedWorkflowStage, element: HTMLDivElement | null) => void;
   onColumnScroll?: (stage: UnifiedWorkflowStage, scrollTop: number) => void;
-  onColumnPointerDown?: (stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLDivElement>) => void;
-  onColumnPointerMove?: (stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLDivElement>) => void;
-  onColumnPointerUp?: (stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLDivElement>) => void;
-  onColumnPointerCancel?: (stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLDivElement>) => void;
+  onColumnPointerDown?: (stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLElement>) => void;
+  onColumnPointerMove?: (stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLElement>) => void;
+  onColumnPointerUp?: (stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLElement>) => void;
+  onColumnPointerCancel?: (stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLElement>) => void;
 }) {
   const { text } = useTaskboardI18n();
   const zipCount = items.reduce((total, item) => (
@@ -391,6 +393,10 @@ function UnifiedWorkflowColumn({
       data-stage={definition.id}
       data-read-only={readOnly || undefined}
       aria-labelledby={`unified-workflow-column-${definition.id}`}
+      onPointerDown={(event) => onColumnPointerDown?.(definition.id, event)}
+      onPointerMove={(event) => onColumnPointerMove?.(definition.id, event)}
+      onPointerUp={(event) => onColumnPointerUp?.(definition.id, event)}
+      onPointerCancel={(event) => onColumnPointerCancel?.(definition.id, event)}
       onDragEnter={readOnly || definition.taskStatus === undefined ? undefined : (event) => {
         if (!hasUnifiedWorkflowDragType(event.dataTransfer.types)) {
           setDropBeforeTaskId(undefined);
@@ -445,10 +451,6 @@ function UnifiedWorkflowColumn({
           onColumnScrollRef?.(definition.id, element);
         }}
         onScroll={(event) => onColumnScroll?.(definition.id, event.currentTarget.scrollTop)}
-        onPointerDown={(event) => onColumnPointerDown?.(definition.id, event)}
-        onPointerMove={(event) => onColumnPointerMove?.(definition.id, event)}
-        onPointerUp={(event) => onColumnPointerUp?.(definition.id, event)}
-        onPointerCancel={(event) => onColumnPointerCancel?.(definition.id, event)}
       >
         {loading ? (
           <div className="unified-workflow-column-loading" role="status" aria-busy="true">
@@ -695,7 +697,7 @@ export function UnifiedWorkflowBoard({
   const columnElementRefs = useRef<Partial<Record<UnifiedWorkflowStage, HTMLDivElement | null>>>({});
   const layoutWriteTimerRef = useRef<number | null>(null);
   const boardPanRef = useRef<PanState | null>(null);
-  const columnPanRef = useRef<{ stage: UnifiedWorkflowStage; state: PanState } | null>(null);
+  const columnPanRef = useRef<{ stage: UnifiedWorkflowStage; target: HTMLElement | null; state: PanState } | null>(null);
   const draggedTaskIdRef = useRef(draggedTaskId);
   draggedTaskIdRef.current = draggedTaskId;
   const edgeAutoScrollFrameRef = useRef<number | null>(null);
@@ -727,11 +729,8 @@ export function UnifiedWorkflowBoard({
       boardElementRef.current.releasePointerCapture(boardPan.pointerId);
     }
     const columnPan = columnPanRef.current;
-    if (columnPan) {
-      const column = columnElementRefs.current[columnPan.stage];
-      if (column?.hasPointerCapture?.(columnPan.state.pointerId)) {
-        column.releasePointerCapture(columnPan.state.pointerId);
-      }
+    if (columnPan?.target?.hasPointerCapture?.(columnPan.state.pointerId)) {
+      columnPan.target.releasePointerCapture(columnPan.state.pointerId);
     }
     boardPanRef.current = null;
     columnPanRef.current = null;
@@ -955,36 +954,46 @@ export function UnifiedWorkflowBoard({
     board.scrollLeft = Math.max(0, pan.startScrollLeft - deltaX);
   }, []);
 
-  const handleColumnPointerDown = useCallback((stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleColumnPointerDown = useCallback((stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || isInteractivePanTarget(event.target)) return;
     if (event.target instanceof Element && event.target.closest(".unified-workflow-item")) return;
     clearPanStates();
+    const column = columnElementRefs.current[stage];
     columnPanRef.current = {
       stage,
+      target: event.currentTarget,
       state: {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
-        startScrollLeft: event.currentTarget.scrollLeft,
-        startScrollTop: event.currentTarget.scrollTop,
+        startScrollLeft: column?.scrollLeft ?? 0,
+        startScrollTop: column?.scrollTop ?? 0,
+        startBoardScrollLeft: boardElementRef.current?.scrollLeft ?? 0,
         captured: false,
       },
     };
   }, [clearPanStates]);
 
-  const handleColumnPointerMove = useCallback((stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleColumnPointerMove = useCallback((stage: UnifiedWorkflowStage, event: ReactPointerEvent<HTMLElement>) => {
     const pan = columnPanRef.current;
-    const column = event.currentTarget;
-    if (!pan || pan.stage !== stage || pan.state.pointerId !== event.pointerId) return;
+    const column = columnElementRefs.current[stage];
+    if (!pan || pan.stage !== stage || pan.state.pointerId !== event.pointerId || !column) return;
+    const deltaX = event.clientX - pan.state.startX;
     const deltaY = event.clientY - pan.state.startY;
-    if (!pan.state.captured && Math.abs(deltaY) < PAN_THRESHOLD_PX) return;
+    if (!pan.state.captured && Math.max(Math.abs(deltaX), Math.abs(deltaY)) < PAN_THRESHOLD_PX) return;
     if (!pan.state.captured) {
-      try { column.setPointerCapture(event.pointerId); } catch { /* pointer already ended */ }
+      const captureTarget = pan.target ?? event.currentTarget;
+      pan.target = captureTarget;
+      try { captureTarget.setPointerCapture?.(event.pointerId); } catch { /* pointer already ended */ }
       pan.state.captured = true;
       setPanSurface("column");
     }
     event.preventDefault();
     column.scrollTop = Math.max(0, pan.state.startScrollTop - deltaY);
+    const board = boardElementRef.current;
+    if (board && typeof pan.state.startBoardScrollLeft === "number") {
+      board.scrollLeft = Math.max(0, pan.state.startBoardScrollLeft - deltaX);
+    }
   }, []);
 
   const handleBoardPointerUp = useCallback(() => clearPanStates(), [clearPanStates]);

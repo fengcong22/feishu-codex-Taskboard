@@ -14,6 +14,33 @@ type SubscriptionState = {
   subscribed?: boolean;
 };
 
+/**
+ * Builds the Feishu link for a Base or one of its tables. The stored
+ * `sourceUrlLabel` is only a display hint (query and hash stripped), so the
+ * table parameter is added back from the trusted catalog values.
+ */
+function feishuTableUrl(base: FeishuBaseCatalog, tableId?: string | null): string | null {
+  let href: string;
+  const source = base.sourceUrlLabel?.trim();
+  if (source) {
+    href = source;
+  } else if (base.baseToken) {
+    href = `https://feishu.cn/base/${encodeURIComponent(base.baseToken)}`;
+  } else {
+    return null;
+  }
+  let url: URL;
+  try { url = new URL(href); } catch { return null; }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  url.username = "";
+  url.password = "";
+  url.hash = "";
+  // Only the table parameter is meaningful here; drop any copied tracking or
+  // view state so the link matches the sanitized catalog entry.
+  url.search = tableId ? `?table=${encodeURIComponent(tableId)}` : "";
+  return url.toString();
+}
+
 export interface FeishuBaseNavigatorProps {
   catalog: FeishuBaseCatalog[];
   selectedSubjectKey: string | null;
@@ -362,12 +389,22 @@ export function FeishuBaseNavigator({
                     aria-haspopup="menu"
                     aria-expanded={openMenuKey === `base:${base.baseToken}`}
                     disabled={busyActionKey === `base:${base.baseToken}`}
-                    onClick={(event) => toggleMenu(`base:${base.baseToken}`, event.currentTarget, 4)}
+                    onClick={(event) => toggleMenu(`base:${base.baseToken}`, event.currentTarget, 5)}
                   >
                     <LinearIcon name="more" />
                   </button>
                   {openMenuKey === `base:${base.baseToken}` && menuPosition && createPortal(
                     <div className="feishu-nav-menu" role="menu" style={menuPosition}>
+                      {feishuTableUrl(base) && (
+                        <button type="button" role="menuitem" onClick={() => {
+                          setOpenMenuKey(null);
+                          const href = feishuTableUrl(base);
+                          if (href) window.open(href, "_blank", "noopener,noreferrer");
+                        }}>
+                          <LinearIcon name="openExternal" />
+                          <span>{text("在飞书中打开", "Open in Feishu")}</span>
+                        </button>
+                      )}
                       <button type="button" role="menuitem" onClick={() => {
                         setOpenMenuKey(null);
                         const preferred = base.subjects.find((subject) => subject.subjectKey === selectedSubjectKey)
@@ -437,13 +474,21 @@ export function FeishuBaseNavigator({
                           onClick={(event) => toggleMenu(
                             `subject:${subject.subjectKey}`,
                             event.currentTarget,
-                            subject.lifecycle === "disabled" ? 3 : 4,
+                            (subject.lifecycle === "disabled" ? 3 : 4) + (feishuTableUrl(base, subject.tableId) ? 1 : 0),
                           )}
                         >
                           <LinearIcon name="more" />
                         </button>
                         {openMenuKey === `subject:${subject.subjectKey}` && menuPosition && createPortal(
                           <div className="feishu-nav-menu" role="menu" style={menuPosition}>
+                            <button type="button" role="menuitem" onClick={() => {
+                              setOpenMenuKey(null);
+                              const href = feishuTableUrl(base, subject.tableId);
+                              if (href) window.open(href, "_blank", "noopener,noreferrer");
+                            }}>
+                              <LinearIcon name="openExternal" />
+                              <span>{text("在飞书中打开表格", "Open table in Feishu")}</span>
+                            </button>
                             <button type="button" role="menuitem" onClick={() => {
                               setOpenMenuKey(null);
                               onOpenConfiguration(base.baseToken, subject.subjectKey);
