@@ -130,8 +130,8 @@ export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields =
           : "按素材文档里的视频剪"}</span>
       </label>)}
     </div>
-    {options.screenCamera === true && <div className="feishu-package-option">
-      <label>
+    {options.screenCamera === true && <div className="feishu-package-option feishu-package-source">
+      <label className="feishu-package-source-field">
         <span className="feishu-package-option-label">素材文件夹命名字段</span>
         <select
           aria-label="素材文件夹命名字段"
@@ -151,7 +151,7 @@ export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields =
         </select>
       </label>
       <p className="feishu-execution-help">这个字段的值是这节课素材文件夹的名字（只写名字，不写路径）。</p>
-      <div role="group" aria-label="素材路径">
+      <div role="group" aria-label="素材路径" className="feishu-package-source-roots">
         <span className="feishu-package-option-label">素材路径</span>
         <p className="feishu-execution-help">填 NAS 上的素材总目录。运行时在这些目录下 3 层以内按文件夹名找这节课的素材，必须正好找到一个。</p>
         {roots.map((root, index) => <SourceRootRow
@@ -195,11 +195,11 @@ function SourceRootRow({ index, path, onPathChange, onRemove }: {
     ok = current.ok;
     status = current.ok ? `可以访问（下面有 ${current.folders ?? 0} 个文件夹）` : current.message;
   }
-  return <div className="feishu-package-option-choice">
+  return <div className="feishu-package-source-root">
     <input
       aria-label={`素材路径 ${index + 1}`}
       value={path}
-      placeholder="Z:\学科实录素材的传输"
+      placeholder="E:\--剪辑工程--\01【小学数学】1-2年级同步课"
       onChange={(event) => onPathChange(event.target.value)}
     />
     <button type="button" aria-label={`检测素材路径 ${index + 1}`}
