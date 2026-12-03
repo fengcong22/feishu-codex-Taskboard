@@ -275,6 +275,15 @@ export async function prepareFeishuRunInputs({
       })(),
     },
     ...(packageOptions === undefined ? {} : { package_options: packageOptions }),
+    // Write initial_trigger only when the subject has a reviseTrigger configured.
+    // A subject with only one option omits the field entirely.
+    ...(stageId === "initial" && stage.reviseTrigger !== undefined && origin.afterOptionId
+      ? {
+        initial_trigger: origin.afterOptionId === stage.reviseTrigger.optionId
+          ? "revise"
+          : "redo",
+      }
+      : {}),
   };
   const manifestOptions = { workflowTemplate };
   const created = createSourceManifest(manifestInput, manifestOptions);

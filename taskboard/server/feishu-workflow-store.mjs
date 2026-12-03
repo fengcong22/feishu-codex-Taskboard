@@ -47,6 +47,7 @@ const PENDING_IDENTIFIERS = new Set([
   "pending_initial_option",
   "pending_first_review_option",
   "pending_final_review_option",
+  "pending_revise_option",
   "pending_attachment_field",
 ]);
 
@@ -158,7 +159,9 @@ function isPendingPhasedDefaults(subject) {
     || STAGE_IDS.some((stageId) => (
       isPendingIdentifier(subject?.stages?.[stageId]?.trigger?.fieldId)
       || isPendingIdentifier(subject?.stages?.[stageId]?.trigger?.optionId)
-  ));
+      || (stageId === "initial" && subject?.stages?.initial?.reviseTrigger !== undefined
+        && isPendingIdentifier(subject?.stages?.initial?.reviseTrigger?.optionId))
+    ));
 }
 
 function hasUsableStageTrigger(stage, expectedFieldId = null) {
@@ -932,6 +935,23 @@ function clearDeletedMetadataBindings(value, metadata, previousMetadata = null) 
           value: "待配置",
         };
         triggerChanged = true;
+      }
+      // Also invalidate reviseTrigger on the initial stage when its option is gone.
+      if (stageId === "initial" && stage.reviseTrigger !== undefined) {
+        const revise = stage.reviseTrigger;
+        const reviseMissing = triggerField && optionRequiresReselection(
+          fields, previousFields, revise.fieldId, revise.optionId, revise.value,
+        );
+        if (statusWasCleared || stageFieldMissing || reviseMissing) {
+          stage.reviseTrigger = {
+            ...revise,
+            fieldId: statusField.fieldId,
+            fieldName: statusField.fieldName,
+            optionId: "pending_revise_option",
+            value: "待配置",
+          };
+          triggerChanged = true;
+        }
       }
       for (const sourceKey of ["videoSource", "reviewSource"]) {
         const source = stage[sourceKey];

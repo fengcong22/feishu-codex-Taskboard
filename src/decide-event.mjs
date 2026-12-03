@@ -246,7 +246,11 @@ function multiSelectStageEdge(subject, event, statusFieldId, reviewStatusFieldId
   const triggers = new Set(Object.entries(subject.stages ?? {})
     .filter(([stageId, stage]) => stage && typeof stage === "object"
       && (stage.trigger?.fieldId ?? (stageId === "initial" ? statusFieldId : reviewStatusFieldId)) === event.statusFieldId)
-    .map(([, stage]) => stage.trigger?.optionId)
+    .flatMap(([, stage]) => {
+      const ids = [stage.trigger?.optionId];
+      if (stage.reviseTrigger !== undefined) ids.push(stage.reviseTrigger?.optionId);
+      return ids;
+    })
     .filter(Boolean));
   const added = [...after].filter((id) => !before.has(id) && triggers.has(id));
   const removed = [...before].filter((id) => !after.has(id) && triggers.has(id));
@@ -307,14 +311,26 @@ function modernDecision(subject, event, externalPackages = null) {
     stage && typeof stage === "object"
     && (stage.trigger?.fieldId ?? (stageId === "initial" ? statusFieldId : reviewStatusFieldId)) === event.statusFieldId
   ));
-  const previous = entries.find(([, stage]) => stage.trigger?.optionId === event.beforeOptionId);
-  const targetAny = entries.find(([, stage]) => stage.trigger?.optionId === event.afterOptionId);
+  // A stage may match via its primary trigger OR via the initial stage's reviseTrigger.
+  // We track which option matched so run-inputs can record initial_trigger.
+  function stageMatchesAfter(stage) {
+    if (stage.trigger?.optionId === event.afterOptionId) return stage.trigger?.optionId;
+    if (stage.reviseTrigger !== undefined && stage.reviseTrigger?.optionId === event.afterOptionId) return stage.reviseTrigger?.optionId;
+    return null;
+  }
+  function stageMatchesBefore(stage) {
+    if (stage.trigger?.optionId === event.beforeOptionId) return true;
+    if (stage.reviseTrigger !== undefined && stage.reviseTrigger?.optionId === event.beforeOptionId) return true;
+    return false;
+  }
+  const previous = entries.find(([, stage]) => stageMatchesBefore(stage));
+  const targetAny = entries.find(([, stage]) => stageMatchesAfter(stage) !== null);
   if (event.beforeOptionId === event.afterOptionId) {
     return { kind: "ignored", reason: "already_at_trigger", subject, table: subjectTable(subject) };
   }
-  const target = entries.find(([, stage]) => (
-    stage.enabled === true && stage.trigger?.optionId === event.afterOptionId
-  ));
+  const target = entries.find(([, stage]) => stage.enabled === true && stageMatchesAfter(stage) !== null);
+  // The optionId that actually triggered this run (useful for initial_trigger classification).
+  const triggerOptionId = target ? stageMatchesAfter(target[1]) : null;
   if (!target) {
     if (previous) {
       return {
@@ -368,6 +384,7 @@ function modernDecision(subject, event, externalPackages = null) {
     configVersion: subject.configVersion,
     stageId: target[0],
     stage: target[1],
+    triggerOptionId,
     packageAlias,
     ...(packageConfig ? { packageConfig } : {}),
     packageSource: "subject-route",

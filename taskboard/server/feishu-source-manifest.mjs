@@ -178,7 +178,8 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
   rejectExecutableKeys(input);
   const packageOptionsAllowed = isEditPackageTemplate(workflowTemplate);
   assertAllowed(input, new Set(["schema_version", "binding", "record", "document", "sources",
-    ...(packageOptionsAllowed ? ["package_options"] : [])]), "manifest");
+    ...(packageOptionsAllowed ? ["package_options"] : []),
+    ...(packageOptionsAllowed ? ["initial_trigger"] : [])]), "manifest");
   if (input.schema_version !== undefined && input.schema_version !== SOURCE_MANIFEST_SCHEMA_VERSION) {
     throw error(`schema_version must be ${SOURCE_MANIFEST_SCHEMA_VERSION}`, "SOURCE_MANIFEST_SCHEMA_UNSUPPORTED");
   }
@@ -233,6 +234,18 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
   if (input.package_options !== undefined) {
     try { normalized.package_options = normalizeManifestPackageOptions(input.package_options); }
     catch (cause) { throw error(`${cause.path ?? "package_options"} is invalid`); }
+  }
+  if (input.initial_trigger !== undefined) {
+    // Only the edit template's initial stage may carry the redo/revise trigger
+    // marker; every other stage or template rejects it like an unknown field.
+    if (normalized.binding.stage_id !== "initial") {
+      throw error("initial_trigger is only valid on the initial stage");
+    }
+    const trigger = text(input.initial_trigger, "initial_trigger", { max: 16 });
+    if (trigger !== "redo" && trigger !== "revise") {
+      throw error("initial_trigger must be 'redo' or 'revise'");
+    }
+    normalized.initial_trigger = trigger;
   }
   return normalized;
 }

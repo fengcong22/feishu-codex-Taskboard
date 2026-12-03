@@ -588,6 +588,13 @@ export interface FeishuStageConfig {
     optionId: string | null;
     value: string;
   };
+  /** Only valid on the initial stage of a document_edit_zip subject. */
+  reviseTrigger?: {
+    fieldId: string | null;
+    fieldName?: string | null;
+    optionId: string | null;
+    value: string;
+  } | null;
   videoSource: FeishuStageSource;
   reviewSource: FeishuStageSource;
   audio: {

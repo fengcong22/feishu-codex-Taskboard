@@ -32,6 +32,13 @@ export interface FeishuStageValue {
     optionId: string | null;
     value: string;
   };
+  /** Only valid on the initial stage of a document_edit_zip subject. */
+  reviseTrigger?: {
+    fieldId: string | null;
+    fieldName?: string | null;
+    optionId: string | null;
+    value: string;
+  } | null;
   videoSource: StageSourceValue;
   reviewSource: StageSourceValue;
   audio: {
@@ -60,6 +67,8 @@ export interface FeishuStageEditorProps {
   onAudioChange: (audio: FeishuStageValue["audio"], draft: FeishuStageAudioDraft) => void;
   validationErrors: string[];
   showArtifactTargetPath?: boolean;
+  /** Enable the second initial-stage trigger (修改初稿). Only valid for document_edit_zip initial stages. */
+  enableReviseTrigger?: boolean;
 }
 
 const STAGE_LABELS: Record<FeishuStageId, string> = {
@@ -122,6 +131,9 @@ function cloneStage(value: FeishuStageValue): FeishuStageValue {
   return {
     ...value,
     trigger: { ...value.trigger },
+    ...(value.reviseTrigger != null
+      ? { reviseTrigger: { ...value.reviseTrigger } }
+      : value.reviseTrigger === null ? { reviseTrigger: null } : {}),
     videoSource: { ...value.videoSource },
     reviewSource: { ...value.reviewSource },
     audio: { ...value.audio, source: value.audio.source ? { ...value.audio.source } : value.audio.source },
@@ -143,6 +155,7 @@ export function FeishuStageEditor({
   onAudioChange,
   validationErrors,
   showArtifactTargetPath = true,
+  enableReviseTrigger = false,
 }: FeishuStageEditorProps) {
   const label = STAGE_LABELS[stageId];
   const attachmentFields = metadataFields.filter(isAttachmentField);
@@ -247,7 +260,7 @@ export function FeishuStageEditor({
     <div className="feishu-stage-editor-body">
       <div className="feishu-stage-trigger">
         <label>
-          <span>{label}触发选项</span>
+          <span>{label}触发选项{value.reviseTrigger ? "（待剪辑）" : ""}</span>
           <select
             aria-label={`${label}触发选项`}
             value={value.trigger.optionId ?? ""}
@@ -258,6 +271,29 @@ export function FeishuStageEditor({
             {statusOptions.map((option, index) => <option key={`${option.id}:${index}`} value={option.id}>{option.name}</option>)}
           </select>
         </label>
+        {stageId === "initial" && enableReviseTrigger && (
+          <label>
+            <span>修改初稿触发选项（可选）</span>
+            <select
+              aria-label="修改初稿触发选项"
+              value={value.reviseTrigger?.optionId ?? ""}
+              disabled={disabled || statusOptions.length === 0}
+              onChange={(event) => {
+                const option = statusOptions.find((candidate) => candidate.id === event.target.value);
+                update({
+                  reviseTrigger: option
+                    ? { fieldId: value.trigger.fieldId, fieldName: value.trigger.fieldName, optionId: option.id, value: option.name }
+                    : null,
+                });
+              }}
+            >
+              <option value="">不设置第二个触发选项</option>
+              {statusOptions
+                .filter((option) => option.id !== value.trigger.optionId)
+                .map((option, index) => <option key={`${option.id}:${index}`} value={option.id}>{option.name}</option>)}
+            </select>
+          </label>
+        )}
       </div>
       <div className="feishu-stage-source-grid">
         {sourceControl("videoSource", "视频")}
