@@ -36,7 +36,8 @@ export function createVmDownloadService({ store, metadata, session: injectedSess
   notifier = { available: () => false }, now = Date.now,
   defaultOutputRoot = path.join(os.homedir(), "Desktop"),
   allowedOrigins = ["https://vm-resource.yangcong345.com"], privateEndpoints = [],
-  processJob = processVmApproval, workerOptions = {}, tickMs = 1000, revealFile = revealLocalFile } = {}) {
+  processJob = processVmApproval, workerOptions = {}, tickMs = 1000, revealFile = revealLocalFile,
+  onReady = null } = {}) {
   if (!store || !metadata || !Number.isSafeInteger(tickMs) || tickMs < 10 || typeof revealFile !== "function") fail("VM_DOWNLOAD_INPUT_INVALID");
   let timer;
   let running;
@@ -206,6 +207,7 @@ export function createVmDownloadService({ store, metadata, session: injectedSess
         });
       };
       const result = await processJob(store, job.id, { ...workerOptions, acquire, client: guardedClient, now });
+      if (job.status !== "ready" && result.status === "ready") await notifyReady(result);
       if (result.status === "auth_required" && session.client() === client) await session.requireLogin();
     }
     queueNotifications(store.list());
@@ -226,6 +228,11 @@ export function createVmDownloadService({ store, metadata, session: injectedSess
     return running;
   }
   function kick() { if (started) void wake(); }
+  /** A job that has just become ready; a listener never breaks the worker. */
+  async function notifyReady(job) {
+    if (typeof onReady !== "function" || !job) return;
+    try { await onReady({ id: job.id, vmid: job.request?.vmid, job }); } catch { /* the job stays ready */ }
+  }
   function enqueueRequests(input, scope) {
     if (closed) fail("VM_DOWNLOAD_CLOSED");
     keys(input, ["vmids", "department", "reason", "outputRoot"]);
@@ -290,6 +297,25 @@ export function createVmDownloadService({ store, metadata, session: injectedSess
       return { ...publicJob(job), requestFingerprint: job.request_fingerprint,
         request: structuredClone(job.request),
         ...(typeof job.receipt_path === "string" ? { receipt_path: job.receipt_path } : {}) };
+    },
+    /** The verified receipt of a finished VM download for this VMID, for a run's source manifest. */
+    lookupVmid(vmid) {
+      if (closed) fail("VM_DOWNLOAD_CLOSED");
+      if (typeof vmid !== "string" || !/^[a-f0-9]{24}$/u.test(vmid)) fail("VM_DOWNLOAD_INPUT_INVALID");
+      const job = store.list().find((candidate) => candidate.request?.vmid === vmid
+        && candidate.status === "ready" && candidate.acquisition
+        && typeof candidate.receipt_path === "string" && typeof candidate.acquisition.sha256 === "string");
+      if (!job) return null;
+      return { vmid: job.request.vmid, receipt: job.receipt_path,
+        sha256: job.acquisition.sha256, bytes: job.acquisition.bytes,
+        duration_ms: job.acquisition.duration_ms };
+    },
+    /** Any job for this VMID, so a second application is never submitted while one is under way. */
+    statusForVmid(vmid) {
+      if (closed) fail("VM_DOWNLOAD_CLOSED");
+      if (typeof vmid !== "string" || !/^[a-f0-9]{24}$/u.test(vmid)) fail("VM_DOWNLOAD_INPUT_INVALID");
+      const job = store.list().find((candidate) => candidate.request?.vmid === vmid);
+      return job ? { id: job.id, status: job.status } : null;
     },
     snapshot() {
       const summary = metadata.summary();
@@ -373,7 +399,9 @@ export function createVmDownloadService({ store, metadata, session: injectedSess
       if (!job) fail("VM_APPROVAL_JOB_NOT_FOUND");
       owner(job, true);
       const result = recoverVmApprovalAcquisition(store, id, { confirmRepeatableResource: input.confirmRepeatableResource, privateEndpoints, now });
-      kick(); return { job: publicJob(result) };
+      kick();
+      if (job.status !== "ready" && result.status === "ready") void notifyReady(result);
+      return { job: publicJob(result) };
     },
     extend(id) { const job = store.get(id); if (!job) fail("VM_APPROVAL_JOB_NOT_FOUND"); owner(job, true); const result = extendVmApprovalWait(store, id, { now }); kick(); return { job: publicJob(result) }; },
     start() {

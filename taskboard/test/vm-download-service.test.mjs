@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -719,3 +719,43 @@ test("only a finished job's stored video inside its output folder is revealed", 
   await assert.rejects(f.service.revealFile(ready.id), { code: "VM_DOWNLOAD_FILE_MISSING" });
   assert.equal(revealed.length, 1);
 });
+
+test("a finished download is found by its VMID for a run's source manifest", async (t) => {
+  const f = await fixture(t);
+  const [ready, waiting] = f.service.enqueue(f.input([vmid, second])).jobs;
+  const folder = path.join(f.dir, `vm-${vmid}-fixture`);
+  await mkdir(folder);
+  const receipt = path.join(folder, "acquisition.json");
+  const acquisition = { path: path.join(folder, "source.mp4"), receipt_path: receipt,
+    sha256: "a".repeat(64), bytes: 1234567, duration_ms: 600000 };
+  f.update(ready.id, (job) => { job.status = "ready"; job.receipt_path = receipt; job.acquisition = acquisition; });
+
+  assert.deepEqual(f.service.lookupVmid(vmid),
+    { vmid, receipt, sha256: acquisition.sha256, bytes: acquisition.bytes, duration_ms: acquisition.duration_ms });
+  assert.deepEqual(f.service.statusForVmid(vmid), { id: ready.id, status: "ready" });
+  assert.deepEqual(f.service.statusForVmid(second), { id: waiting.id, status: "queued" });
+  assert.equal(f.service.lookupVmid(second), null);            // still waiting, not ready
+  assert.equal(f.service.statusForVmid("b".repeat(24)), null);
+  assert.throws(() => f.service.lookupVmid("invalid"), { code: "VM_DOWNLOAD_INPUT_INVALID" });
+  assert.throws(() => f.service.statusForVmid("invalid"), { code: "VM_DOWNLOAD_INPUT_INVALID" });
+  assert.equal(waiting.status === "ready", false);
+});
+
+test("a download that becomes ready is announced once and never again", async (t) => {
+  const announced = [];
+  const processJob = async (store, id) => {
+    const claim = store.claim(id);
+    const job = claim.job;
+    job.status = "ready";
+    job.receipt_path = "C:/vm/acquisition.json";
+    job.acquisition = { path: "C:/vm/source.mp4", sha256: "a".repeat(64), bytes: 7, duration_ms: 2000 };
+    return store.save(id, claim.leaseToken, job);
+  };
+  const f = await fixture(t, { processJob, onReady: (job) => announced.push(job.id) });
+  const [job] = f.service.enqueue(f.input()).jobs;
+  await f.service.wake();
+  assert.deepEqual(announced, [job.id]);
+  await f.service.wake();
+  assert.deepEqual(announced, [job.id]);          // a ready job never replays
+});
+

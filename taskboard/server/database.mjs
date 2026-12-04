@@ -4863,6 +4863,15 @@ export class TaskboardDatabase {
     `).all(taskId).map(feishuAutoCutRunFromRow);
   }
 
+  /** Blocked runs waiting for a VM download, so a finished one can start them again. */
+  listFeishuAutoCutRunsAwaitingVmSource() {
+    return this.database.prepare(`
+      SELECT * FROM feishu_autocut_runs
+      WHERE state = 'blocked' AND error_code IN ('vm_source_requested', 'vm_source_not_ready')
+      ORDER BY created_at, run_id
+    `).all().map(feishuAutoCutRunFromRow);
+  }
+
   markFeishuAutoCutRunPrepared(runId, input) {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new ApiError(400, "INVALID_FIELD", "Prepared run input is required");

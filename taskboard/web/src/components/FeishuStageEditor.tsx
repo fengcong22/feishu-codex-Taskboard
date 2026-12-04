@@ -1,7 +1,7 @@
 import type { ChangeEvent } from "react";
 
 export type FeishuStageId = "initial" | "first_review" | "final_review";
-export type StageSourceKind = "docx_section" | "base_attachment";
+export type StageSourceKind = "docx_section" | "base_attachment" | "vm";
 export type StageAudioMode = "video_original" | "replace_original";
 export type StageAudioSelection = "video_original" | StageSourceKind;
 
@@ -22,6 +22,10 @@ export interface StageSourceValue {
   kind: StageSourceKind;
   anchorText?: string;
   fieldId?: string;
+  /** VM only: the record's text field that holds the VMID, and the approval queue's ask. */
+  vmidFieldId?: string;
+  department?: string;
+  reason?: string;
 }
 
 export interface FeishuStageValue {
@@ -141,6 +145,13 @@ export function isAttachmentField(field: StageMetadataField): boolean {
   return hasStrictMetadataType(field, 17, ATTACHMENT_UI_TYPES);
 }
 
+const TEXT_UI_TYPES = new Set(["text"]);
+
+/** The record's VMID lives in a plain text field. */
+export function isTextField(field: StageMetadataField): boolean {
+  return hasStrictMetadataType(field, 1, TEXT_UI_TYPES);
+}
+
 export function isSingleSelectField(field: StageMetadataField): boolean {
   return hasStrictMetadataType(field, 3, SINGLE_SELECT_UI_TYPES);
 }
@@ -195,6 +206,7 @@ export function FeishuStageEditor({
 }: FeishuStageEditorProps) {
   const label = STAGE_LABELS[stageId];
   const attachmentFields = metadataFields.filter(isAttachmentField);
+  const textFields = metadataFields.filter(isTextField);
   const update = (patch: Partial<FeishuStageValue>) => onChange({ ...cloneStage(value), ...patch });
   const updateSource = (key: "videoSource" | "reviewSource", source: StageSourceValue) => update({ [key]: source } as Partial<FeishuStageValue>);
   const audioSelection: StageAudioSelection = value.audio.mode === "video_original"
@@ -228,6 +240,11 @@ export function FeishuStageEditor({
 
   function selectSourceKind(key: "videoSource" | "reviewSource", kind: StageSourceKind) {
     const current = value[key];
+    if (kind === "vm") {
+      updateSource(key, { kind, vmidFieldId: current.vmidFieldId ?? "",
+        department: current.department ?? "", reason: current.reason ?? "" });
+      return;
+    }
     updateSource(key, kind === "docx_section"
       ? { kind, anchorText: current.anchorText ?? "" }
       : { kind, fieldId: current.fieldId ?? attachmentFields[0]?.fieldId ?? "" });
@@ -247,6 +264,7 @@ export function FeishuStageEditor({
         >
           <option value="docx_section">文档目录</option>
           {key === "videoSource" && <option value="base_attachment">Base 附件字段</option>}
+          {key === "videoSource" && <option value="vm">VM 成片</option>}
         </select>
       </label>
       {docx ? (
@@ -261,6 +279,44 @@ export function FeishuStageEditor({
             placeholder={title === "视频" ? "例如：录屏" : "例如：修改意见"}
           />
         </label>
+      ) : source.kind === "vm" ? (
+        <>
+          <label>
+            <span>{title}VMID 字段</span>
+            <select
+              aria-label={`${label}${title}VMID 字段`}
+              value={source.vmidFieldId ?? ""}
+              disabled={disabled}
+              onChange={(event) => updateSource(key, { kind: "vm", vmidFieldId: event.target.value,
+                department: source.department ?? "", reason: source.reason ?? "" })}
+            >
+              <option value="">选择文本字段</option>
+              {textFields.map((field, index) => <option key={`${field.fieldId}:${index}`} value={field.fieldId}>{field.fieldName}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>{title}申请部门</span>
+            <input
+              aria-label={`${label}${title}申请部门`}
+              value={source.department ?? ""}
+              disabled={disabled}
+              maxLength={100}
+              onChange={(event) => updateSource(key, { kind: "vm", vmidFieldId: source.vmidFieldId ?? "",
+                department: event.target.value, reason: source.reason ?? "" })}
+            />
+          </label>
+          <label>
+            <span>{title}申请用途</span>
+            <input
+              aria-label={`${label}${title}申请用途`}
+              value={source.reason ?? ""}
+              disabled={disabled}
+              maxLength={500}
+              onChange={(event) => updateSource(key, { kind: "vm", vmidFieldId: source.vmidFieldId ?? "",
+                department: source.department ?? "", reason: event.target.value })}
+            />
+          </label>
+        </>
       ) : (
         <label>
           <span>{title}附件字段</span>

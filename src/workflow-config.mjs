@@ -28,7 +28,7 @@ const ARTIFACT_SOURCE_MODES = new Set([
   "driver_report",
 ]);
 const ROUTE_MODES = new Set(["fixed"]);
-const SOURCE_KINDS = new Set(["docx_section", "base_attachment"]);
+const SOURCE_KINDS = new Set(["docx_section", "base_attachment", "vm"]);
 const AUDIO_MODES = new Set(["video_original", "replace_original"]);
 
 const WORKFLOW_KEYS = new Set([
@@ -114,7 +114,7 @@ const STAGE_KEYS = new Set([
 ]);
 const DOCUMENT_WRITEBACK_MAX_CHARS = 512;
 const STAGE_TRIGGER_KEYS = new Set(["fieldId", "fieldName", "optionId", "value"]);
-const SOURCE_KEYS = new Set(["kind", "anchorText", "fieldId"]);
+const SOURCE_KEYS = new Set(["kind", "anchorText", "fieldId", "vmidFieldId", "department", "reason"]);
 const AUDIO_KEYS = new Set(["mode", "source", "durationToleranceSeconds"]);
 
 function fail(message, code = "WORKFLOW_CONFIG_INVALID") {
@@ -496,12 +496,28 @@ function normalizeCourseNamingField(value, delivery, name = "courseNamingField")
   return field;
 }
 
-function normalizeSource(value, name, { allowBaseAttachment = true } = {}) {
+function normalizeSource(value, name, { allowBaseAttachment = true, allowVm = false } = {}) {
   const input = plainObject(value, name);
   assertKnownKeys(input, SOURCE_KEYS, name);
   const kind = nonEmptyString(input.kind, `${name}.kind`);
-  if (!SOURCE_KINDS.has(kind) || (!allowBaseAttachment && kind === "base_attachment")) {
+  if (!SOURCE_KINDS.has(kind) || (!allowBaseAttachment && kind === "base_attachment")
+    || (kind === "vm" && !allowVm)) {
     fail(`${name}.kind is invalid`);
+  }
+  if (kind === "vm") {
+    // A finished video from VM, for an iteration: the record's text field names the VMID, and
+    // the approval queue is asked for it with this department and reason.
+    assertKnownKeys(input, new Set(["kind", "vmidFieldId", "department", "reason"]), name);
+    const department = nonEmptyString(input.department, `${name}.department`);
+    if (department.length > 100) fail(`${name}.department is too long`);
+    const reason = nonEmptyString(input.reason, `${name}.reason`);
+    if (reason.length > 500) fail(`${name}.reason is too long`);
+    return {
+      kind,
+      vmidFieldId: idString(input.vmidFieldId, `${name}.vmidFieldId`),
+      department,
+      reason,
+    };
   }
   if (kind === "docx_section") {
     return { kind, anchorText: nonEmptyString(input.anchorText, `${name}.anchorText`) };
@@ -587,7 +603,7 @@ export function normalizeStage(value, metadata = {}, stageId = "stage") {
   return {
     enabled,
     trigger,
-    videoSource: normalizeSource(input.videoSource, `stages.${stageId}.videoSource`),
+    videoSource: normalizeSource(input.videoSource, `stages.${stageId}.videoSource`, { allowVm: true }),
     reviewSource: normalizeSource(
       input.reviewSource,
       `stages.${stageId}.reviewSource`,

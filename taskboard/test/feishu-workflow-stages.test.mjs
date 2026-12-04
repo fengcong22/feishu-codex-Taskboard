@@ -60,3 +60,31 @@ test("review field aliases normalize and reject conflicting representations", ()
     { reviewStatusField: { fieldId: "fld_review", fieldName: "Review" } });
   assert.throws(() => canonicalizePhasedSubjectPatch({ reviewStatusField: { fieldId: "fld_review", field_id: "fld_other" } }), /multiple representations/u);
 });
+
+test("a VM video source keeps its VMID field, department and reason", () => {
+  const withField = () => {
+    const value = fixture();
+    value.metadata.fields.push({ fieldId: "fld_vmid", fieldName: "fld_vmid", type: 1 });
+    return value;
+  };
+  const vmSource = { kind: "vm", vmidFieldId: "fld_vmid", department: "动画组", reason: "迭代视频" };
+  const value = withField();
+  value.stages.initial.videoSource = vmSource;
+  assert.deepEqual(validatePhasedSubjectConfig(value).stages.initial.videoSource, vmSource);
+  for (const bad of [
+    { kind: "vm", department: "动画组", reason: "迭代视频" },
+    { kind: "vm", vmidFieldId: "fld_vmid", reason: "迭代视频" },
+    { kind: "vm", vmidFieldId: "fld_vmid", department: "", reason: "迭代视频" },
+    { kind: "vm", vmidFieldId: "fld_vmid", department: "动画组", reason: "" },
+    { kind: "vm", vmidFieldId: "fld_vmid", department: "x".repeat(101), reason: "迭代视频" },
+    { kind: "vm", vmidFieldId: "fld_vmid", department: "动画组", reason: "x".repeat(501) },
+  ]) {
+    const candidate = withField();
+    candidate.stages.initial.videoSource = bad;
+    assert.throws(() => validatePhasedSubjectConfig(candidate));
+  }
+  // the review section keeps its two kinds
+  const review = withField();
+  review.stages.initial.reviewSource = vmSource;
+  assert.throws(() => validatePhasedSubjectConfig(review));
+});
