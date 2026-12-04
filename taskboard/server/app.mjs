@@ -85,6 +85,7 @@ import { createVmCredentialStore } from "./vm-credential-store.mjs";
 import { openVmLoginPage } from "./vm-login-page.mjs";
 import { createVmPmoRuntime } from "./vm-pmo-runtime.mjs";
 import { createVmPmoAiIntentRunner, validVmPmoAiModel } from "./vm-pmo-ai-intent.mjs";
+import { defaultVmPmoAiToolDir } from "./vm-pmo-ai-session.mjs";
 import { createVmPmoQaReviewRunner } from "./vm-pmo-qa-review.mjs";
 import { createAiProviderStore } from "./ai-provider-store.mjs";
 import { createLocalAccountStore } from "./local-account-store.mjs";
@@ -2906,7 +2907,7 @@ export function createTaskboardServer(options = {}) {
     if (!validVmPmoAiModel(model) || !resolved.codexExecutable) return null;
     if (toolDir !== undefined && toolDir !== null && !path.isAbsolute(toolDir)) return null;
     return createVmPmoAiIntentRunner({codexExecutable: resolved.codexExecutable, model, environment: serviceEnvironment,
-      toolDir: toolDir ?? null});
+      toolDir: toolDir ?? defaultVmPmoAiToolDir(serviceEnvironment)});
   }
   /** The active AI provider's VM model overrides CODEX_VM_PMO_AI_MODEL, so switching providers in
    * local settings also switches VM AI planning. A run keeps the model frozen into its input. */
@@ -2919,6 +2920,8 @@ export function createTaskboardServer(options = {}) {
     return {
       refresh,
       get session() { return runnerFor(model)?.session; },
+      // No runner means run() blocks as not configured; the check has nothing to add then.
+      async preflight() { const runner = runnerFor(model); return runner ? runner.preflight() : {ok: true}; },
       async run(input) {
         await refresh();
         const runner = runnerFor(model);
@@ -2938,7 +2941,7 @@ export function createTaskboardServer(options = {}) {
     if (!validVmPmoAiModel(model) || !resolved.codexExecutable) return null;
     if (toolDir !== undefined && toolDir !== null && !path.isAbsolute(toolDir)) return null;
     return createVmPmoQaReviewRunner({codexExecutable: resolved.codexExecutable, model, environment: serviceEnvironment,
-      toolDir: toolDir ?? null});
+      toolDir: toolDir ?? defaultVmPmoAiToolDir(serviceEnvironment)});
   }
   /** Mirrors dynamicVmPmoAiIntent: the active provider's VM model wins, and a run is reviewed only
    * by the model frozen into its input.ai_session. */

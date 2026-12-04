@@ -10,7 +10,8 @@ import { prepareVmPmoRunInput } from "../server/vm-pmo-run-input.mjs";
 import { validateVmPmoInput } from "../server/vm-pmo-result-validator.mjs";
 import { createVmPmoAiIntentRunner, isVmPmoAiProviderFailure, vmPmoAiEnvironment } from "../server/vm-pmo-ai-intent.mjs";
 import { packageWorkflowFromManifest } from "../shared/feishu-package-workflow.mjs";
-import { AI_INTENT_SCOPE_VIOLATION, AI_PROVIDER_FAILED, runVmPmoDriver } from "../server/vm-pmo-v3-driver.mjs";
+import { AI_INTENT_SCOPE_VIOLATION, AI_PROVIDER_FAILED, AI_TOOLS_UNAVAILABLE, runVmPmoDriver } from "../server/vm-pmo-v3-driver.mjs";
+import { checkVmPmoAiTools, defaultVmPmoAiToolDir } from "../server/vm-pmo-ai-session.mjs";
 
 const sha = value => createHash("sha256").update(value).digest("hex");
 const V3_INTERFACE = { workflowTemplate: { id: "vm_pmo_review_video", version: 1 },
@@ -218,6 +219,58 @@ test("AI intent session can put a sandbox-readable FFmpeg directory first on PAT
   assert.equal(env.Path.split(path.delimiter)[0], "E:\tools\ffmpeg");
   assert.throws(() => createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", toolDir: "tools" }),
     { code: "VM_PMO_AI_NOT_CONFIGURED" });
+});
+
+test("without CODEX_VM_PMO_AI_TOOL_DIR the sessions use the FFmpeg the package installer copied to ProgramData", () => {
+  const installed = new Set(["C:\\ProgramData\\Auto-Cut\\ffmpeg\\ffprobe.exe"]);
+  const exists = (file) => installed.has(file);
+  assert.equal(defaultVmPmoAiToolDir({ ProgramData: "C:\\ProgramData" }, { platform: "win32", exists }),
+    "C:\\ProgramData\\Auto-Cut\\ffmpeg");
+  assert.equal(defaultVmPmoAiToolDir({ PROGRAMDATA: "C:\\ProgramData" }, { platform: "win32", exists }),
+    "C:\\ProgramData\\Auto-Cut\\ffmpeg");
+  assert.equal(defaultVmPmoAiToolDir({ ProgramData: "D:\\Other" }, { platform: "win32", exists }), null);
+  assert.equal(defaultVmPmoAiToolDir({}, { platform: "win32", exists }), null);
+  assert.equal(defaultVmPmoAiToolDir({ ProgramData: "C:\\ProgramData" }, { platform: "linux", exists }), null);
+});
+
+test("the FFmpeg check runs the PATH's ffprobe inside the Codex sandbox", async () => {
+  const exists = (file) => file === "C:\\ProgramData\\Auto-Cut\\ffmpeg\\ffprobe.exe";
+  const env = { Path: "C:\\ProgramData\\Auto-Cut\\ffmpeg;C:\\Windows" };
+  const calls = [];
+  const run = (reply) => (command, args, options, done) => { calls.push({ command, args, options }); reply(done); };
+  assert.deepEqual(await checkVmPmoAiTools({ codexExecutable: "codex.exe", env, platform: "win32", exists,
+    run: run((done) => done(null, "ffprobe version 8.1.2\n", "")) }),
+  { ok: true, detail: "C:\\ProgramData\\Auto-Cut\\ffmpeg\\ffprobe.exe" });
+  assert.equal(calls[0].command, "codex.exe");
+  assert.deepEqual(calls[0].args.slice(0, 1), ["sandbox"]);
+  assert.deepEqual(calls[0].args.slice(-3), ["--", "C:\\ProgramData\\Auto-Cut\\ffmpeg\\ffprobe.exe", "-version"]);
+  assert.ok(calls[0].args.includes("sandbox_workspace_write.network_access=false"));
+  assert.equal(calls[0].options.env, env);
+  const denied = await checkVmPmoAiTools({ codexExecutable: "codex.exe", env, platform: "win32", exists,
+    run: run((done) => done(Object.assign(new Error("exit 1"), { code: 1 }), "",
+      "windows sandbox failed: CreateProcessAsUserW failed: 5")) });
+  assert.equal(denied.ok, false);
+  assert.match(denied.detail, /CreateProcessAsUserW failed: 5/u);
+  assert.deepEqual(await checkVmPmoAiTools({ codexExecutable: "codex.exe", env: { Path: "C:\\Windows" }, platform: "win32",
+    exists, run: () => assert.fail("nothing to run") }), { ok: false, detail: "ffprobe not found on the session PATH" });
+  assert.equal((await checkVmPmoAiTools({ codexExecutable: "codex", env, platform: "linux" })).ok, true);
+});
+
+test("a sandbox that cannot run FFmpeg blocks as AI_TOOLS_UNAVAILABLE before a session slot is used", async t => {
+  const { session, plan, sessions } = await analyzedRun(t);
+  const blocked = { ...session(() => assert.fail("AI must not start")), async preflight() { return { ok: false, detail: "denied" }; } };
+  assert.deepEqual(await plan(blocked), { status: "blocked", errorCode: AI_TOOLS_UNAVAILABLE });
+  const used = await readdir(sessions).catch((error) => (error.code === "ENOENT" ? [] : Promise.reject(error)));
+  assert.deepEqual(used, []);
+  let ran = false;
+  const ready = { ...session(async () => { ran = true; }), async preflight() { return { ok: true }; } };
+  await plan(ready).catch(() => {});      // the scripted session writes no intent; only the start matters here
+  assert.equal(ran, true);
+});
+
+test("the intent runner checks the same PATH its sessions get", () => {
+  const runner = createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", toolDir: "C:\\tools" });
+  assert.equal(typeof runner.preflight, "function");
 });
 
 // Drives the driver's AI step with a ready analyze receipt and a scripted session; no package needed.
