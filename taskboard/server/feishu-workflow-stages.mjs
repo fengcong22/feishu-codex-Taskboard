@@ -6,6 +6,8 @@ export const STAGE_IDS = Object.freeze(["initial", "first_review", "final_review
 const STAGE_KEYS = new Set([
   "enabled",
   "trigger",
+  "reviseTrigger",
+  "revise_trigger",
   "videoSource",
   "video_source",
   "reviewSource",
@@ -149,6 +151,13 @@ function canonicalizeStage(stage, stageId) {
   }, name);
   if (Object.hasOwn(result, "trigger") && result.trigger !== null && result.trigger !== undefined) {
     result.trigger = canonicalizeTrigger(result.trigger, `${name}.trigger`);
+  }
+  if (Object.hasOwn(result, "reviseTrigger") && result.reviseTrigger !== null && result.reviseTrigger !== undefined) {
+    result.reviseTrigger = canonicalizeTrigger(result.reviseTrigger, `${name}.reviseTrigger`);
+  }
+  if (Object.hasOwn(result, "revise_trigger") && result.revise_trigger !== null && result.revise_trigger !== undefined) {
+    result.reviseTrigger = canonicalizeTrigger(result.revise_trigger, `${name}.revise_trigger`);
+    delete result.revise_trigger;
   }
   if (Object.hasOwn(result, "videoSource") && result.videoSource !== null && result.videoSource !== undefined) {
     result.videoSource = canonicalizeSource(result.videoSource, `${name}.videoSource`);
@@ -356,6 +365,24 @@ function normalizeAudio(audio, metadata, name) {
  * independent from the database so Bridge and Taskboard can share the same
  * field/source contract without importing either application's internals.
  */
+/**
+ * The initial stage's optional second trigger option ("修改初稿"): the same status field as the
+ * primary trigger, a different option. Unset stays out of the canonical shape.
+ */
+function normalizeReviseTrigger(input, { stageId, triggerFieldId, optionId, fieldNameValue }) {
+  if (input === null || input === undefined) return null;
+  const name = `stages.${stageId}.reviseTrigger`;
+  if (stageId !== "initial") throw fail(`${name} is only supported on the initial stage`);
+  const revise = canonicalizeTrigger(input, name);
+  const fieldId = identifier(revise.fieldId ?? revise.field_id, `${name}.fieldId`);
+  const reviseOptionId = identifier(revise.optionId ?? revise.option_id, `${name}.optionId`);
+  const value = text(revise.value ?? revise.startValue ?? revise.start_value, `${name}.value`);
+  const reviseFieldName = text(revise.fieldName ?? revise.field_name ?? fieldNameValue, `${name}.fieldName`, { optional: true });
+  if (fieldId !== triggerFieldId) throw fail(`${name}.fieldId must match trigger.fieldId`);
+  if (reviseOptionId === optionId) throw fail(`${name}.optionId must differ from trigger.optionId`);
+  return { fieldId, fieldName: reviseFieldName ?? fieldNameValue, optionId: reviseOptionId, value };
+}
+
 export function normalizeStage(stage, metadata = null, stageId = "stage") {
   if (!STAGE_IDS.includes(stageId)) throw fail(`Unknown stage '${stageId}'`);
   stage = canonicalizeStage(stage, stageId);
@@ -381,6 +408,9 @@ export function normalizeStage(stage, metadata = null, stageId = "stage") {
   }
 
   const videoSource = normalizeSource(stage.videoSource ?? stage.video_source, metadata, `stages.${stageId}.videoSource`);
+  const reviseTrigger = normalizeReviseTrigger(stage.reviseTrigger ?? stage.revise_trigger, {
+    stageId, triggerFieldId, optionId, fieldNameValue,
+  });
   const reviewSource = normalizeSource(stage.reviewSource ?? stage.review_source, metadata, `stages.${stageId}.reviewSource`, { review: true });
   const audio = normalizeAudio(stage.audio, metadata, `stages.${stageId}.audio`);
   const artifactTargetPath = text(
@@ -409,6 +439,7 @@ export function normalizeStage(stage, metadata = null, stageId = "stage") {
     nameSuffix,
     // Kept out of the canonical shape when unset so stages saved before it stay identical.
     ...(documentWriteback ? { documentWriteback } : {}),
+    ...(reviseTrigger ? { reviseTrigger } : {}),
   };
 }
 

@@ -88,3 +88,20 @@ test("a VM video source keeps its VMID field, department and reason", () => {
   review.stages.initial.reviewSource = vmSource;
   assert.throws(() => validatePhasedSubjectConfig(review));
 });
+
+test("the initial stage may carry a second trigger option for 修改初稿", () => {
+  const value = fixture();
+  value.stages.initial.reviseTrigger = { fieldId: "fld_initial", fieldName: "fld_initial", optionId: "opt_b", value: "修改初稿" };
+  const result = validatePhasedSubjectConfig(value);
+  assert.deepEqual(result.stages.initial.reviseTrigger,
+    { fieldId: "fld_initial", fieldName: "fld_initial", optionId: "opt_b", value: "修改初稿" });
+});
+
+test("reviseTrigger must differ from the trigger and stays on the initial stage", () => {
+  const value = fixture();
+  value.stages.initial.reviseTrigger = { fieldId: "fld_initial", fieldName: "fld_initial", optionId: "opt_a", value: "dup" };
+  assert.throws(() => validatePhasedSubjectConfig(value), /must differ/u);
+  value.stages.initial.reviseTrigger = { fieldId: "fld_initial", fieldName: "fld_initial", optionId: "opt_b", value: "修改初稿" };
+  value.stages.first_review.reviseTrigger = { fieldId: "fld_review", fieldName: "fld_review", optionId: "opt_c", value: "x" };
+  assert.throws(() => validatePhasedSubjectConfig(value), /only supported on the initial stage/u);
+});
