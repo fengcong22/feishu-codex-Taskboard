@@ -109,9 +109,33 @@ function packageOptionsFor(workflowTemplate, subjectVersion) {
  * found, blocks the run rather than falling back. With the mode off (or another template) the
  * stage's configured source is used, unchanged. autoedit checks the folder again on its side.
  */
-export async function videoSourceFor({ workflowTemplate, subjectVersion, stage, controlledContext }) {
-  const fallback = () => sourceToManifest(stage.videoSource ?? stage.video_source, "videoSource");
+export async function videoSourceFor({ workflowTemplate, subjectVersion, stage, controlledContext,
+  origin, taskId, runId, vmAcquisition }) {
+  const configuredSource = stage.videoSource ?? stage.video_source;
+  const fallback = () => sourceToManifest(configuredSource, "videoSource");
   if (!isEditPackageTemplate(workflowTemplate)) return fallback();
+  if (configuredSource?.kind === "vm") {
+    // An already finished video from VM (an iteration): Taskboard's approval queue downloaded it
+    // and wrote the acquisition receipt; this run only maps that receipt into the manifest. The
+    // receipt must be ready before the run starts — the queue is asked for it earlier, not here.
+    if (typeof vmAcquisition !== "function") {
+      throw fail("vm_source_not_ready",
+        "VM 成片还没有下载好：先在 Taskboard 的 VM 队列申请并等待下载完成", 409);
+    }
+    const acquired = await vmAcquisition({ videoSource: configuredSource, origin, controlledContext,
+      taskId, runId });
+    if (!acquired || typeof acquired !== "object" || Array.isArray(acquired)) {
+      throw fail("vm_source_not_ready", "VM 采集回执不可用", 409);
+    }
+    return {
+      kind: "vm",
+      vmid: acquired.vmid,
+      sha256: acquired.sha256,
+      bytes: acquired.bytes,
+      duration_ms: acquired.duration_ms,
+      receipt: acquired.receipt,
+    };
+  }
   const configured = sourceFolderOptions(subjectVersion?.packageOptions);
   if (!configured) return fallback();
   if (!configured.field || !configured.roots) {
@@ -182,6 +206,9 @@ export async function prepareFeishuRunInputs({
   subjectVersion,
   packageSnapshot,
   controlledContext,
+  // Resolves a VM video source to its acquisition receipt. The approval queue has already
+  // downloaded and verified it; absent means no VM source is wired for this run.
+  vmAcquisition,
   // How many runs of this record and stage already produced a ZIP (not counting this one):
   // the name carries it from the second on. 0 keeps the plain name.
   outputsBefore = 0,
@@ -260,7 +287,8 @@ export async function prepareFeishuRunInputs({
         : {}),
     },
     sources: {
-      video: await videoSourceFor({ workflowTemplate, subjectVersion, stage, controlledContext }),
+      video: await videoSourceFor({ workflowTemplate, subjectVersion, stage, controlledContext,
+        origin, taskId, runId, vmAcquisition }),
       review: sourceToManifest(stage.reviewSource ?? stage.review_source, "reviewSource"),
       audio: (() => {
         const audio = stage.audio;

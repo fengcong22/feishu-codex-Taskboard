@@ -73,10 +73,12 @@ function absolutePath(value, name) {
   return result;
 }
 
-function normalizeSource(value, name, { allowBase = true, allowFolder = false, record = null } = {}) {
+function normalizeSource(value, name, { allowBase = true, allowFolder = false, record = null,
+  allowVm = false } = {}) {
   const source = object(value, name);
   assertAllowed(source, new Set(["kind", "anchor_text", "field_id", "base_token", "table_id", "record_id",
-    ...(allowFolder ? ["root_id", "root_path", "resolved_path"] : [])]), name);
+    ...(allowFolder ? ["root_id", "root_path", "resolved_path"] : []),
+    ...(allowVm ? ["vmid", "sha256", "bytes", "duration_ms", "receipt"] : [])]), name);
   const kind = text(source.kind, `${name}.kind`, { max: 64 });
   if (kind === "folder" && allowFolder) {
     assertAllowed(source, new Set(["kind", "field_id", "root_id", "root_path", "resolved_path"]), name);
@@ -86,6 +88,26 @@ function normalizeSource(value, name, { allowBase = true, allowFolder = false, r
       root_id: id(source.root_id, `${name}.root_id`),
       root_path: absolutePath(source.root_path, `${name}.root_path`),
       resolved_path: absolutePath(source.resolved_path, `${name}.resolved_path`),
+    };
+  }
+  if (kind === "vm" && allowVm) {
+    // An already finished video Taskboard fetched from VM: the receipt is this computer's file,
+    // and the digest, bytes and length are checked again by the package against the video.
+    assertAllowed(source, new Set(["kind", "vmid", "sha256", "bytes", "duration_ms", "receipt"]), name);
+    const vmid = text(source.vmid, `${name}.vmid`, { max: 24 });
+    if (!/^[a-f0-9]{24}$/u.test(vmid)) throw error(`${name}.vmid is invalid`);
+    const sha256 = text(source.sha256, `${name}.sha256`, { max: 64 });
+    if (!/^[a-f0-9]{64}$/u.test(sha256)) throw error(`${name}.sha256 is invalid`);
+    for (const key of ["bytes", "duration_ms"]) {
+      if (!Number.isSafeInteger(source[key]) || source[key] <= 0) throw error(`${name}.${key} is invalid`);
+    }
+    return {
+      kind,
+      vmid,
+      sha256,
+      bytes: source.bytes,
+      duration_ms: source.duration_ms,
+      receipt: absolutePath(source.receipt, `${name}.receipt`),
     };
   }
   if (kind === "docx_section") {
@@ -211,8 +233,9 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
       }),
     },
     sources: {
-      // Only an autoedit manifest may name a source folder; Lite keeps its two kinds.
-      video: normalizeSource(sources.video, "sources.video", { record, allowFolder: packageOptionsAllowed }),
+      // Only an autoedit manifest may name a source folder or a VM video; Lite keeps its two kinds.
+      video: normalizeSource(sources.video, "sources.video",
+        { record, allowFolder: packageOptionsAllowed, allowVm: packageOptionsAllowed }),
       review: normalizeSource(sources.review, "sources.review", { allowBase: false }),
       audio: null,
     },

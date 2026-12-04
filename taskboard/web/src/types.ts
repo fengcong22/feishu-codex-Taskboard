@@ -573,13 +573,17 @@ export interface FeishuFieldMetadata {
 }
 
 export type FeishuStageId = "initial" | "first_review" | "final_review";
-export type FeishuStageSourceKind = "docx_section" | "base_attachment";
+export type FeishuStageSourceKind = "docx_section" | "base_attachment" | "vm";
 export type FeishuStageAudioMode = "video_original" | "replace_original";
 
 export interface FeishuStageSource {
   kind: FeishuStageSourceKind;
   anchorText?: string;
   fieldId?: string;
+  /** VM only: the record's text field that holds the VMID, and the approval queue's ask. */
+  vmidFieldId?: string;
+  department?: string;
+  reason?: string;
 }
 
 export interface FeishuStageConfig {

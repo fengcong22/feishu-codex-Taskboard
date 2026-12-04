@@ -29,7 +29,8 @@ const TRIGGER_KEYS = new Set([
   "startValue",
   "start_value",
 ]);
-const SOURCE_KEYS = new Set(["kind", "anchorText", "anchor_text", "fieldId", "field_id"]);
+const SOURCE_KEYS = new Set(["kind", "anchorText", "anchor_text", "fieldId", "field_id",
+  "vmidFieldId", "vmid_field_id", "department", "reason"]);
 const AUDIO_KEYS = new Set([
   "mode",
   "source",
@@ -104,6 +105,7 @@ function canonicalizeSource(source, name) {
   return canonicalizeObject(source, SOURCE_KEYS, {
     anchorText: ["anchor_text"],
     fieldId: ["field_id"],
+    vmidFieldId: ["vmid_field_id"],
   }, name);
 }
 
@@ -311,6 +313,17 @@ function normalizeSource(source, metadata, name, { review = false } = {}) {
   if (kind === "base_attachment" && !review) {
     const fieldIdValue = identifier(source.fieldId ?? source.field_id, `${name}.fieldId`);
     return { kind, fieldId: fieldIdValue };
+  }
+  if (kind === "vm" && !review) {
+    // A finished video from VM, for an iteration: the record's text field names the VMID, and
+    // the approval queue is asked with this department and reason.
+    assertKnownKeys(source, new Set(["kind", "vmidFieldId", "department", "reason"]), name);
+    const vmidFieldId = identifier(source.vmidFieldId ?? source.vmid_field_id, `${name}.vmidFieldId`);
+    const department = text(source.department, `${name}.department`);
+    if (department.length > 100) throw fail(`${name}.department is too long`);
+    const reason = text(source.reason, `${name}.reason`);
+    if (reason.length > 500) throw fail(`${name}.reason is too long`);
+    return { kind, vmidFieldId, department, reason };
   }
   throw fail(`${name}.kind is invalid`);
 }

@@ -312,3 +312,35 @@ test("a document_edit_zip manifest round-trips its package_options through disk"
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("a VM video carries its acquisition receipt and is a video source only", () => {
+  const vm = {
+    kind: "vm",
+    vmid: "0123456789abcdef01234567",
+    sha256: "a".repeat(64),
+    bytes: 1234567,
+    duration_ms: 600000,
+    receipt: "C:/jobs/run-1/acquisition.json",
+  };
+  const sources = { ...input().sources, video: vm };
+  const created = createSourceManifest(input({ sources }), { workflowTemplate: EDIT_TEMPLATE });
+  assert.deepEqual(created.manifest.sources.video, vm);
+  for (const bad of [
+    { ...vm, vmid: "0123456789abcdef0123456" },              // 23 hex
+    { ...vm, vmid: "0123456789ABCDEF01234567" },              // not lower case
+    { ...vm, sha256: "a".repeat(63) },
+    { ...vm, bytes: 0 },
+    { ...vm, bytes: "1234567" },
+    { ...vm, duration_ms: -1 },
+    { ...vm, receipt: "acquisition.json" },                   // not absolute
+    { ...vm, note: "x" },
+  ]) {
+    assert.throws(() => createSourceManifest(input({ sources: { ...sources, video: bad } }), { workflowTemplate: EDIT_TEMPLATE }),
+      /SOURCE_MANIFEST_INVALID: sources\.video/u);
+  }
+  // the review section keeps its two kinds, and Lite keeps its two kinds
+  assert.throws(() => createSourceManifest(input({ sources: { ...sources, review: vm } }), { workflowTemplate: EDIT_TEMPLATE }),
+    /SOURCE_MANIFEST_INVALID: sources\.review/u);
+  assert.throws(() => createSourceManifest(input({ sources }), { workflowTemplate: "review_document_zip" }),
+    /SOURCE_MANIFEST_INVALID: sources\.video/u);
+});

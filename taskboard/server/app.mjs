@@ -75,7 +75,10 @@ import { checkSourceRoot } from "./feishu-source-folder.mjs";
 import { canonicalJson } from "./feishu-source-manifest.mjs";
 import { stageRegistrationOrigin } from "./feishu-deleted-event.mjs";
 import { createVmApprovalStore } from "./vm-approval-store.mjs";
+import { vmApprovalJobIdForTaskRun } from "./vm-approval-workflow.mjs";
 import { createVmDownloadService } from "./vm-download-service.mjs";
+import { requestVmRunSource } from "./vm-run-source.mjs";
+import { selectRunsForReadyJob } from "./vm-source-resume.mjs";
 import { createVmDownloadMetadata, createVmDownloadNotifier } from "./vm-download-notifier.mjs";
 import { resolveVmDownloadConfig } from "./vm-download-config.mjs";
 import { createVmCredentialStore } from "./vm-credential-store.mjs";
@@ -3010,13 +3013,77 @@ export function createTaskboardServer(options = {}) {
         },
         defaultOutputRoot: path.join(PROJECT_ROOT, "input"),
         privateEndpoints: config.privateEndpoints,
+        // A run waiting for this VMID starts again as soon as its download is verified.
+        onReady: job => { void resumeVmSourceRun(job); },
       });
+      void sweepReadyVmSources(vmDownloads);
       return vmDownloads;
     } catch (error) {
       store?.close();
       const code = ["VM_DOWNLOAD_CONFIG_INVALID", "VM_DOWNLOAD_STATE_AMBIGUOUS"].includes(error?.code) ? error.code : "VM_DOWNLOAD_UNAVAILABLE";
       throw new ApiError(503, code, "VM download service configuration or local state is unavailable");
     }
+  }
+  /** A VM video source's acquisition, for a run's source manifest: the VMID comes from the
+   *  record's text field; a finished download is reused, one under way is waited for, and a
+   *  missing one is applied for automatically, bound to this task and run. */
+  async function vmAcquisitionForRun({ videoSource, origin, taskId, runId }) {
+    const adapter = await getVmAdapter();
+    const target = { baseToken: origin.baseToken, tableId: origin.tableId };
+    const fields = await adapter.listFields(target);
+    const field = Array.isArray(fields)
+      ? fields.find((entry) => (entry.field_id ?? entry.fieldId) === videoSource.vmidFieldId)
+      : null;
+    if (!field || Number(field.type) !== 1) {
+      throw new ApiError(409, "vm_source_field_missing", "VMID 字段不存在或不是文本字段，请检查学科配置");
+    }
+    const record = await adapter.getRecord({ ...target, recordId: origin.recordId });
+    const keys = [field.field_id, field.fieldId, field.field_name, field.fieldName].filter(Boolean);
+    const raw = keys.map((key) => record?.fields?.[key]).find((value) => value !== undefined);
+    const vmid = typeof raw === "string" ? raw.trim() : "";
+    if (!/^[a-f0-9]{24}$/u.test(vmid)) {
+      throw new ApiError(409, "vm_source_vmid_invalid", "记录里的 VMID 不是 24 位小写十六进制");
+    }
+    const resolved = requestVmRunSource({ downloads: getVmDownloads(), vmid,
+      department: videoSource.department, reason: videoSource.reason, taskId, runId });
+    if (resolved.status === "ready") return resolved.acquisition;
+    if (resolved.status === "requested") {
+      throw new ApiError(409, "vm_source_requested",
+        "已自动提交 VM 下载申请，下载完成后重试本轮剪辑");
+    }
+    throw new ApiError(409, "vm_source_not_ready",
+      `VM 成片还在处理中（${resolved.job.status}），请等待下载完成`);
+  }
+  /** A finished VM download starts the run that was waiting for it. */
+  async function resumeVmSourceRun(job) {
+    const runs = selectRunsForReadyJob(database.listFeishuAutoCutRunsAwaitingVmSource(), job?.id);
+    for (const run of runs) {
+      try { await retryBlockedAutoCutTask(run.taskId); } catch { /* the task stays blocked for the operator */ }
+    }
+  }
+
+  /** A download that finished while the app was down resumes its run after a restart too. */
+  async function sweepReadyVmSources(downloads) {
+    for (const run of database.listFeishuAutoCutRunsAwaitingVmSource()) {
+      try {
+        const job = downloads.lookupTaskRun?.({ jobId: vmApprovalJobIdForTaskRun(run.taskId, run.runId) });
+        if (job?.status === "ready") await retryBlockedAutoCutTask(run.taskId);
+      } catch { /* a job still in flight is left alone */ }
+    }
+  }
+
+  async function retryBlockedAutoCutTask(taskId) {
+    const task = database.getTask(taskId);
+    if (!task || task.archivedAt !== null) return;
+    const metadata = requireTrustedFeishuTask(task, { requirePackage: true });
+    if (!isPhasedAutoCutOrigin(metadata)) return;
+    // A derived task runs again only after the operator explicitly agrees.
+    if (metadata.rerunOfTaskId || database.hasFeishuCurrentConfigRerun(task.id)) return;
+    const ready = database.prepareFeishuAutoCutRetry(task.id, task.version, CODEX_AGENT_ACTOR);
+    events.emit("task.updated", { task: ready });
+    await startTrackedTask(ready.id, () => executionCoordinator.schedule(ready, metadata, "retry", {
+      actor: CODEX_AGENT_ACTOR, autoCutRunConsent: false,
+    }));
   }
   const deliveryStore = options.feishuDeliveryStore ?? createFeishuDeliveryStore({ database });
   const coursePathResolver = options.coursePathResolver ?? createWindowsCoursePathResolver();
@@ -5575,6 +5642,7 @@ export function createTaskboardServer(options = {}) {
               subjectVersion,
               packageSnapshot,
               controlledContext,
+              vmAcquisition: vmAcquisitionForRun,
               outputsBefore: database.countFeishuAutoCutCompletedOutputs({
                 baseToken: origin.baseToken,
                 tableId: origin.tableId,
@@ -5773,6 +5841,7 @@ export function createTaskboardServer(options = {}) {
         subjectVersion,
         packageSnapshot,
         controlledContext,
+        vmAcquisition: vmAcquisitionForRun,
         outputsBefore: database.countFeishuAutoCutCompletedOutputs({
           baseToken: origin.baseToken,
           tableId: origin.tableId,

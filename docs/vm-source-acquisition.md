@@ -4,6 +4,20 @@
 
 PMO 业务来源在「学科 PMO 配置 → 对应 VM 剪辑包 → 视频来源」选择 VMID 文本字段并配置申请部门和用途，不需要为每条 PMO 记录手填 VMID。独立 `vm_pmo_review_video` workflow 已接通 `initial` 与可选 `review`：初稿使用真实审批下载；审核使用 Taskboard 已确认交付的上一轮 MP4，不重复申请 VM 下载。包 manifest 和本机 runtime 须满足 v2 contract/driver 后才能启用审核。Taskboard 冻结原始意见并交给剪辑包；删词、静音和 cue 的语义理解、时间定位及保护词冲突检查均由剪辑包完成，并使用源哈希绑定的词级证据。Taskboard 校验输入/回执身份和最终成片，不重复推导剪辑操作。完整配置仍须显式启用；最终成片 NAS 归档由独立可选 worker 处理。实现与离线验证不代表真实整链路已验收，新申请到下载、渲染、附件读回及归档仍须用指定测试记录验证，步骤见 [VM / PMO 联调](vm-pmo-offline-integration.md)。
 
+## 自动剪辑包（document_edit_zip）的 VM 来源
+
+学科配置的「视频来源」现在可选「VM 成片」，和「文档目录」「Base 附件字段」并列。选中后配置：
+
+- `stage.videoSource = { kind: "vm", vmidFieldId, department, reason }`；`vmidFieldId` 是记录里存 VMID 的文本字段，部门和用途交给审批队列；
+- 这一阶段的素材清单里 `sources.video = { kind: "vm", vmid, sha256, bytes, duration_ms, receipt }`，`receipt` 是本机绝对路径的 `acquisition.json`；
+- 进入这一阶段、某轮剪辑需要该 VM 成片时，Taskboard 会按记录里的 VMID 自动提交下载申请（绑定到本次 task/run，部门和用途取学科配置），不需要再手动去「VM 账号与队列」排队；
+- 申请提交后本轮以 `vm_source_requested` 拦下；已有申请还在审批或下载中时报 `vm_source_not_ready`，不会重复提交；
+- 下载完成、回执校验通过后，Taskboard 会自动把拦住的那一轮重新跑起来（同一 task 的自动重试），不需要人工点重试；应用重启后也会补一次检查，下载期间关过应用同样能续上；
+- 需要人工同意的派生任务（`rerunOfTaskId`）不自动重跑，仍由操作者确认；
+- 视频来源为 VM 时音频来源固定「视频原音」，选另录配音会被拒绝（`audio_mode_unsupported`）；
+- 剪辑包按回执核对 SHA-256、字节数和时长后复制进 `source/`，同一 vmid + sha256 的后续轮次复用本机文件，不重复下载。
+
+
 全局「VM 账号与队列」负责共享 Shadow 会话和独立下载监控。「手动批量下载（补救入口）」默认折叠，展开后仍可提交临时下载；其申请默认值不会覆盖任何学科或包草稿。
 
 ## 审批 CLI 的日常使用

@@ -1429,3 +1429,27 @@ test("VM source-result options reject other fields, triggers, duplicates and the
     assert.throws(() => validateSubjectConfig(subject));
   }
 });
+
+test("a VM video source names its VMID field, department and reason", () => {
+  const vmSource = { kind: "vm", vmidFieldId: "fld_vmid", department: "动画组", reason: "迭代视频" };
+  const subject = twoFieldSubject();
+  subject.stages.initial = { ...subject.stages.initial, videoSource: vmSource };
+  const normalized = validateSubjectConfig(subject);
+  assert.deepEqual(normalized.stages.initial.videoSource, vmSource);
+  for (const bad of [
+    { ...vmSource, vmidFieldId: "  " },
+    { ...vmSource, department: "" },
+    { ...vmSource, department: "x".repeat(101) },
+    { ...vmSource, reason: "" },
+    { ...vmSource, reason: "x".repeat(501) },
+    { ...vmSource, anchorText: "x" },
+  ]) {
+    const value = twoFieldSubject();
+    value.stages.initial = { ...value.stages.initial, videoSource: bad };
+    assert.throws(() => validateSubjectConfig(value));
+  }
+  // a VM video is a video source only: the review section keeps its two kinds
+  const review = twoFieldSubject();
+  review.stages.initial = { ...review.stages.initial, reviewSource: vmSource };
+  assert.throws(() => validateSubjectConfig(review));
+});
