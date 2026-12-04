@@ -713,6 +713,27 @@ test("provider refusals rerun the AI step without using the two AI retries", asy
   await assert.rejects(x.f.retryAiIntent("run_vm"), { code: "VM_PMO_RETRY_LIMIT" });
 });
 
+test("an AI sandbox that cannot run FFmpeg reruns like a provider refusal, outside the two AI retries", async (t) => {
+  const x = await fixture(t);
+  await x.f.register({ taskId: "task_vm" });
+  x.setApproval("ready");
+  const outcomes = ["AI_TOOLS_UNAVAILABLE", "AI_PROVIDER_FAILED", "AI_INTENT_TIMEOUT", "AI_INTENT_FAILED",
+    "AI_INTENT_MISSING"];
+  x.dependencies.runOffline = async ({ mode, onStarted }) => {
+    await onStarted({ mode, pid: 42, startedAt: new Date(x.f.get("run_vm").updatedAt).toISOString() });
+    if (mode === "plan" && outcomes.length) return { status: "blocked", errorCode: outcomes.shift() };
+    return mode === "plan" ? { status: "ready", planSha256: "d".repeat(64) }
+      : { status: "rendered", planSha256: "d".repeat(64), artifact: x.artifact };
+  };
+  await x.restart();
+  for (const expected of ["AI_TOOLS_UNAVAILABLE", "AI_PROVIDER_FAILED", "AI_INTENT_TIMEOUT", "AI_INTENT_FAILED"]) {
+    assert.equal((await x.f.pump("run_vm")).errorCode, expected);
+    await x.f.retryAiIntent("run_vm");
+  }
+  assert.equal((await x.f.pump("run_vm")).errorCode, "AI_INTENT_MISSING");
+  await assert.rejects(x.f.retryAiIntent("run_vm"), { code: "VM_PMO_RETRY_LIMIT" });
+});
+
 test("AI intent rerun is refused for package plan blocks and unready approval", async (t) => {
   const x = await fixture(t);
   await x.f.register({ taskId: "task_vm" });

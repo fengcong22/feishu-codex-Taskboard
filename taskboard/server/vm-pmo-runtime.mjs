@@ -34,7 +34,9 @@ const EVENT_ID = /^[A-Za-z0-9][A-Za-z0-9_:-]{0,511}$/u;
 const HASH = /^[a-f0-9]{64}$/u;
 const TERMINAL = new Set(["completed","blocked","needs_attention"]);
 const MAX_PLAN_ATTEMPTS = 3;
-const AI_INTENT_BLOCKS = ["AI_INTENT_TIMEOUT","AI_INTENT_MISSING","AI_INTENT_FAILED","AI_PROVIDER_FAILED"];
+const AI_INTENT_BLOCKS = ["AI_INTENT_TIMEOUT","AI_INTENT_MISSING","AI_INTENT_FAILED","AI_PROVIDER_FAILED","AI_TOOLS_UNAVAILABLE"];
+// Setup problems (provider refusal, FFmpeg not runnable in the sandbox) share the larger rerun cap.
+const AI_SETUP_BLOCKS = new Set(["AI_PROVIDER_FAILED","AI_TOOLS_UNAVAILABLE"]);
 const MAX_AI_RETRIES = 2;
 // Provider refusals (balance, quota, auth) do not use the AI retry allowance; see the orchestrator.
 const MAX_AI_PROVIDER_RETRIES = 10;
@@ -1077,9 +1079,9 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
       && Boolean(run.planStartedAt && run.prepared && run.acquisition)
       && !run.runnerStartedAt && !run.planSha256 && !run.renderResult && !run.artifactId
       && !run.deliveredFileToken && !run.completedAt;
-    const providerBlock = run.errorCode === "AI_PROVIDER_FAILED";
+    const providerBlock = AI_SETUP_BLOCKS.has(run.errorCode);
     const aiRetryCount = (run.aiRetryHistory ?? []).filter(entry =>
-      (entry.errorCode === "AI_PROVIDER_FAILED") === providerBlock).length;
+      AI_SETUP_BLOCKS.has(entry.errorCode) === providerBlock).length;
     const canRetryAiIntent = run.state === "blocked" && AI_INTENT_BLOCKS.includes(run.errorCode)
       && aiRetryCount < (providerBlock ? MAX_AI_PROVIDER_RETRIES : MAX_AI_RETRIES) && Boolean(run.planStartedAt && run.prepared && run.acquisition)
       && !run.runnerStartedAt && !run.planSha256 && !run.renderResult && !run.artifactId

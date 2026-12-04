@@ -31,14 +31,16 @@ const approvalRef = (value) => typeof value === "string" && APPROVAL_REF.test(va
 const AUTH_FAILURE_MS = 2 * 60 * 60 * 1000;
 const MANUAL_SOURCE_STATES = new Set(["pending", "accepted", "failed"]);
 // v3 AI intent step: blocks a human may rerun in the same attempt directory (no automatic retry).
-const AI_INTENT_BLOCKS = new Set(["AI_INTENT_TIMEOUT", "AI_INTENT_MISSING", "AI_INTENT_FAILED", "AI_PROVIDER_FAILED"]);
+const AI_INTENT_BLOCKS = new Set(["AI_INTENT_TIMEOUT", "AI_INTENT_MISSING", "AI_INTENT_FAILED", "AI_PROVIDER_FAILED",
+  "AI_TOOLS_UNAVAILABLE"]);
 const MAX_AI_RETRIES = 2;
-// A provider refusal did no planning work, so its reruns do not use the AI retry allowance;
-// they have their own cap so a permanently refused key cannot be rerun without end.
+// A provider refusal, or a sandbox that cannot run FFmpeg, did no planning work, so its reruns do
+// not use the AI retry allowance; they share their own cap so a setup problem cannot be rerun without end.
 const MAX_AI_PROVIDER_RETRIES = 10;
+const AI_SETUP_BLOCKS = new Set(["AI_PROVIDER_FAILED", "AI_TOOLS_UNAVAILABLE"]);
 const aiRetryCounts = (history = []) => ({
-  provider: history.filter(entry => entry.errorCode === "AI_PROVIDER_FAILED").length,
-  session: history.filter(entry => entry.errorCode !== "AI_PROVIDER_FAILED").length });
+  provider: history.filter(entry => AI_SETUP_BLOCKS.has(entry.errorCode)).length,
+  session: history.filter(entry => !AI_SETUP_BLOCKS.has(entry.errorCode)).length });
 // Step 6 (AI picture review) stops a human may rerun: only the AI's reading of the frames repeats;
 // the MP4, QA report and frames stay. QA_REVIEW_INVALID is the package refusing the AI's file.
 const QA_REVIEW_BLOCKS = new Set(["QA_REVIEW_TIMEOUT", "QA_REVIEW_MISSING", "QA_REVIEW_FAILED", "QA_REVIEW_INVALID"]);
@@ -520,7 +522,7 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
       || run.planSha256 || run.renderResult || run.artifactId || run.deliveredFileToken || run.completedAt)
       throw failure("VM_PMO_RETRY_NOT_ALLOWED");
     const counts = aiRetryCounts(run.aiRetryHistory);
-    if (run.errorCode === "AI_PROVIDER_FAILED" ? counts.provider >= MAX_AI_PROVIDER_RETRIES
+    if (AI_SETUP_BLOCKS.has(run.errorCode) ? counts.provider >= MAX_AI_PROVIDER_RETRIES
       : counts.session >= MAX_AI_RETRIES) throw failure("VM_PMO_RETRY_LIMIT");
     assertCurrent(run);
     await verifyRetryInput({ run });

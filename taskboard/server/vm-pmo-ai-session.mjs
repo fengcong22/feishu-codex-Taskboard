@@ -1,6 +1,9 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { codexInvocation } from "../shared/codex-invocation.mjs";
 import { spawnCodexTurn } from "./ai-chat-process.mjs";
 import { signalProcessTree } from "../shared/process-tree.mjs";
 
@@ -23,6 +26,58 @@ export function vmPmoAiEnvironment(environment = process.env, { toolDir = null }
     result[key] = [toolDir, result[key]].filter(Boolean).join(path.delimiter);
   }
   return result;
+}
+
+/** The session's sandbox could not run ffprobe, so the AI would plan without audio/video evidence. */
+export const AI_TOOLS_UNAVAILABLE = "AI_TOOLS_UNAVAILABLE";
+const TOOLS_CHECK_TIMEOUT_MS = 60_000;
+
+/** Where the auto-cut-autoedit installer copies ffmpeg/ffprobe for these sessions
+ * (`%ProgramData%\Auto-Cut\ffmpeg`, readable by every user). Used when CODEX_VM_PMO_AI_TOOL_DIR is
+ * not set; null when it does not hold ffprobe or off Windows. Read on every run, so installing the
+ * package after Taskboard started is enough. */
+export function defaultVmPmoAiToolDir(environment = process.env, { platform = process.platform, exists = existsSync } = {}) {
+  if (platform !== "win32") return null;
+  const key = Object.keys(environment).find((name) => name.toLowerCase() === "programdata");
+  const root = key ? environment[key] : null;
+  if (typeof root !== "string" || !path.win32.isAbsolute(root)) return null;
+  const dir = path.win32.join(root, "Auto-Cut", "ffmpeg");
+  return exists(path.win32.join(dir, "ffprobe.exe")) ? dir : null;
+}
+
+function findOnPath(name, environment, { platform, exists }) {
+  const join = platform === "win32" ? path.win32.join : path.posix.join;
+  const key = Object.keys(environment).find((entry) => entry.toLowerCase() === "path");
+  const dirs = String((key && environment[key]) || "").split(platform === "win32" ? ";" : ":").filter(Boolean);
+  const names = platform === "win32" ? [`${name}.exe`] : [name];
+  for (const dir of dirs) for (const file of names) {
+    const candidate = join(dir.replace(/^"|"$/gu, ""), file);
+    if (exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+/** Before an AI session starts: runs `ffprobe -version` in the same Codex sandbox, with the ffprobe
+ * the session's PATH resolves to. On Windows the sandbox's restricted token cannot open per-user
+ * folders (WinGet's FFmpeg fails with access denied), and without this check the session would
+ * carry on quietly without evidence. Returns `{ok, detail}`; other platforms are not checked. */
+export async function checkVmPmoAiTools({ codexExecutable, env, platform = process.platform, exists = existsSync,
+  run = execFile, timeoutMs = TOOLS_CHECK_TIMEOUT_MS } = {}) {
+  if (platform !== "win32") return { ok: true, detail: "not checked on this platform" };
+  const ffprobe = findOnPath("ffprobe", env ?? {}, { platform, exists });
+  if (!ffprobe) return { ok: false, detail: "ffprobe not found on the session PATH" };
+  const invocation = codexInvocation(codexExecutable, ["sandbox", "-c", 'sandbox_mode="workspace-write"',
+    "-c", "sandbox_workspace_write.network_access=false", "--", ffprobe, "-version"], platform);
+  return new Promise((resolve) => {
+    const settle = (error, stdout = "", stderr = "") => {
+      if (!error && /ffprobe version/u.test(stdout)) resolve({ ok: true, detail: ffprobe });
+      else resolve({ ok: false, detail: `${ffprobe}: ${String(stderr || stdout || error?.message || "").trim().slice(0, 300)}` });
+    };
+    try {
+      run(invocation.command, invocation.args, { env, timeout: timeoutMs, windowsHide: true, encoding: "utf8",
+        maxBuffer: 1024 * 1024 }, settle);
+    } catch (error) { settle(error); }       // a spawn refused outright is a failed check, not a crash
+  });
 }
 
 // A provider that refuses the request (auth, balance, quota, rate limit, server error) before the

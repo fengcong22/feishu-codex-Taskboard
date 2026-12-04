@@ -16,9 +16,11 @@ import { VM_PMO_QA_BEFORE_REVIEW, VM_PMO_QA_RESULT, VM_PMO_QA_REVIEW_RESULT, VM_
  * Inputs that are not schema v3 `ai_intent` (v1, v2 and v3 `rule`) run unchanged through
  * runVmPmoOffline. Start evidence is reported once, when the first process of a step spawns. */
 export const AI_INTENT_BLOCKS = Object.freeze(["AI_INTENT_TIMEOUT", "AI_INTENT_MISSING", "AI_INTENT_FAILED",
-  "AI_PROVIDER_FAILED"]);
+  "AI_PROVIDER_FAILED", "AI_TOOLS_UNAVAILABLE"]);
 /** The model provider refused the session before it did any work (auth, balance, quota, rate limit). */
 export const AI_PROVIDER_FAILED = "AI_PROVIDER_FAILED";
+/** The session's sandbox could not run ffprobe (checked before the session starts). */
+export const AI_TOOLS_UNAVAILABLE = "AI_TOOLS_UNAVAILABLE";
 // Not rerunnable in the same attempt: the files a rerun would reuse can no longer be trusted.
 export const AI_INTENT_SCOPE_VIOLATION = "AI_INTENT_SCOPE_VIOLATION";
 // Step 6 (AI reads the frames QA exported). Same decision as the intent step: a timeout or a
@@ -150,6 +152,13 @@ async function planWithIntent(options) {
   }
   if (analyzed.status !== "ready") return { status: "blocked", errorCode: analyzed.errorCode };
 
+  // The session gathers audio/video evidence with FFmpeg; a sandbox that cannot run it would plan
+  // without evidence, so that stops here (after analyze, so the rerun reuses it; no slot used).
+  if (typeof aiIntent.preflight === "function") {
+    const tools = await aiIntent.preflight();
+    if (signal?.aborted) throw failure("VM_PMO_RUN_INTERRUPTED");
+    if (!tools?.ok) return { status: "blocked", errorCode: AI_TOOLS_UNAVAILABLE };
+  }
   // Checked before a session slot is used, so a broken attempt never consumes one.
   const before = await snapshotBoundary(context);
   const sessionDir = await nextSessionDir(context);

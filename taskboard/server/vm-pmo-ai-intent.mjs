@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { spawnCodexTurn } from "./ai-chat-process.mjs";
-import { isVmPmoAiProviderFailure, readVmPmoAiProviderFailure, runCodexSession, vmPmoAiEnvironment }
+import { checkVmPmoAiTools, isVmPmoAiProviderFailure, readVmPmoAiProviderFailure, runCodexSession, vmPmoAiEnvironment }
   from "./vm-pmo-ai-session.mjs";
 
 /** Step 2 of VM/PMO v3: one unattended Codex session writes edit-intent.json for a run.
@@ -121,5 +121,7 @@ export function createVmPmoAiIntentRunner({ codexExecutable, model, environment 
       spawnTurn, now, evidence: { agent: session.agent, model: session.model, resumed_from: resumeThreadId,
         images: images.length } });
   }
-  return Object.freeze({ session, run });
+  // The driver calls this after analyze and before a session slot is used.
+  const preflight = () => checkVmPmoAiTools({ codexExecutable, env: vmPmoAiEnvironment(environment, { toolDir }) });
+  return Object.freeze({ session, run, preflight });
 }
