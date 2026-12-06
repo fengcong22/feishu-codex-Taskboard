@@ -85,7 +85,8 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
 | `bgm` | BGM | 需要加 BGM（目前在反馈表提示人工添加，并留一条空 BGM 轨） | 不加 |
 
 `preset`（剪辑预设）只能是 `politics-fine`（政治精剪）、`civics-medium`（道法中剪）、`english-dub`（英语配音）、
-`general-medium`（通用）之一。
+`general-medium`（通用）之一。**该字段已停用**：剪辑包按通用预设（`general-medium`）处理并忽略它，
+界面也不再展示；保存时未设置会补 `general-medium`，旧配置保留原值，manifest 仍照常发送以便兼容。
 
 `strength`（剪辑强度）可以留空，不设时按 `中剪`；非空时只能是 `轻剪`、`中剪`、`精剪` 之一：
 
@@ -110,8 +111,8 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
   阻断为 `AUTOCUT_PACKAGE_OPTIONS_MISSING`，不建运行目录。Lite（`document_draft_zip`）的素材清单永远不带这个字段；
   素材清单校验只在本模板下接受它，其他模板遇到即 `SOURCE_MANIFEST_FIELD_UNSUPPORTED`。
 - `package_options` 计入素材清单哈希（`CODEX_AUTOCUT_SOURCE_MANIFEST_SHA256`），改了选项的新运行哈希随之变化。
-- 页面：所选剪辑包是 `document_edit_zip` 时，「基础与执行」里显示这三个开关、剪辑预设下拉框和剪辑强度下拉框
-  （剪辑强度默认中剪）；选其他包时不显示。
+- 页面：所选剪辑包是 `document_edit_zip` 时，「基础与执行」里显示这三个开关和剪辑强度下拉框
+  （剪辑强度默认中剪，启用学科前三个开关必须选择）；选其他包时不显示。
 
 ## 5. 多选触发字段（对所有 ZIP 模板生效）
 

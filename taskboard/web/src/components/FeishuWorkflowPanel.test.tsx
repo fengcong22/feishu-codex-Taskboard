@@ -2928,7 +2928,7 @@ describe("document_edit_zip package options", () => {
   }
   afterEach(() => { cleanup(); vi.clearAllMocks(); vi.mocked(listFeishuPackages).mockResolvedValue([]); });
 
-  it("shows the switches and preset only while a document_edit_zip package is selected", async () => {
+  it("shows the switches and strength only while a document_edit_zip package is selected", async () => {
     setup("auto-cut-autoedit");
     await screen.findByText("草稿版本 2");
     const options = screen.getByRole("group", { name: "剪辑包选项" });
@@ -2937,9 +2937,11 @@ describe("document_edit_zip package options", () => {
     expect(options.textContent).toContain("只处理讲师意见");
     expect(options.textContent).toContain("不自动加；讲师意见附了音效文件就照放，没附就写进反馈表");
     expect(options.textContent).toContain("需要加 BGM（目前在反馈表提示人工添加，并留一条空 BGM 轨）");
-    const preset = within(options).getByRole("combobox", { name: "剪辑预设" }) as HTMLSelectElement;
-    expect([...preset.options].map((option) => option.textContent)).toEqual(["请选择剪辑预设", "政治精剪", "道法中剪", "英语配音", "通用"]);
-    expect([...preset.options].map((option) => option.value)).toEqual(["", "politics-fine", "civics-medium", "english-dub", "general-medium"]);
+    // 剪辑预设已经停用：界面不再展示，旧配置里的值不显示也不改。
+    expect(within(options).queryByRole("combobox", { name: "剪辑预设" })).toBeNull();
+    expect(options.textContent).not.toContain("剪辑预设");
+    const strength = within(options).getByRole("combobox", { name: "剪辑强度" }) as HTMLSelectElement;
+    expect([...strength.options].map((option) => option.value)).toEqual(["轻剪", "中剪", "精剪"]);
     const enable = screen.getByRole("button", { name: "启用" }) as HTMLButtonElement;
     expect(enable.disabled).toBe(true);
     expect(enable.title).toContain("初稿自动剪辑");
@@ -2958,23 +2960,23 @@ describe("document_edit_zip package options", () => {
     fireEvent.click(screen.getByRole("radio", { name: "音效需求：开" }));
     expect((screen.getByRole("button", { name: "启用" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: "BGM：关" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "剪辑预设" }), { target: { value: "civics-medium" } });
     fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
     await screen.findByText("草稿版本 3");
     expect(vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[0][3]).toMatchObject({
-      packageOptions: { selfEdit: false, defaultSfx: true, bgm: false, preset: "civics-medium" },
+      // 不再让人选预设：保存时补通用预设，好让旧草稿保存后字段完整。
+      packageOptions: { selfEdit: false, defaultSfx: true, bgm: false, preset: "general-medium" },
     });
     const enable = screen.getByRole("button", { name: "启用" }) as HTMLButtonElement;
     expect(enable.disabled).toBe(false);
   });
 
   it("reopens saved options and never sends them for a Lite package", async () => {
-    setup("auto-cut-autoedit", { selfEdit: true, defaultSfx: false, bgm: true, preset: "english-dub" });
+    setup("auto-cut-autoedit", { selfEdit: true, defaultSfx: false, bgm: true, preset: "english-dub", strength: "精剪" });
     await screen.findByText("草稿版本 2");
     expect((screen.getByRole("radio", { name: "初稿自动剪辑：开" }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("radio", { name: "音效需求：关" }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("radio", { name: "BGM：开" }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("combobox", { name: "剪辑预设" }) as HTMLSelectElement).value).toBe("english-dub");
+    expect((screen.getByRole("combobox", { name: "剪辑强度" }) as HTMLSelectElement).value).toBe("精剪");
     cleanup();
 
     setup("zip-a");

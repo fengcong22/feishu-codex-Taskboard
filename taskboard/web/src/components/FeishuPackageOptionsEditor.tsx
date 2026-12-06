@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { checkSourceRoot, type SourceRootCheck } from "../api";
 import type {
-  FeishuFieldMetadata, FeishuPackageOptions, FeishuPackagePreset, FeishuPackageStrength,
+  FeishuFieldMetadata, FeishuPackageOptions, FeishuPackageStrength,
 } from "../types";
 
 /** Switches handed to auto-cut-autoedit (document_edit_zip) through the source manifest. */
@@ -24,13 +24,6 @@ const SWITCHES: Array<{ key: "selfEdit" | "defaultSfx" | "bgm"; label: string; o
     on: "需要加 BGM（目前在反馈表提示人工添加，并留一条空 BGM 轨）",
     off: "不加",
   },
-];
-
-export const PACKAGE_PRESETS: Array<{ id: FeishuPackagePreset; label: string }> = [
-  { id: "politics-fine", label: "政治精剪" },
-  { id: "civics-medium", label: "道法中剪" },
-  { id: "english-dub", label: "英语配音" },
-  { id: "general-medium", label: "通用" },
 ];
 
 /** How hard the package cuts; sent as `package_options.strength`. */
@@ -66,6 +59,7 @@ export function packageOptionsForSave(options: FeishuPackageOptions): FeishuPack
     screenCamera: options.screenCamera === true,
     sourceFolderField: options.sourceFolderField ?? null,
     sourceRoots: roots.length ? roots : null,
+    preset: options.preset ?? "general-medium",
     strength: options.strength ?? "中剪",
   };
 }
@@ -83,7 +77,6 @@ export function packageOptionsIncompleteReason(options: FeishuPackageOptions | n
   const value = options ?? EMPTY_PACKAGE_OPTIONS;
   const missing = SWITCHES.find((item) => value[item.key] === null);
   if (missing) return `请在剪辑包选项中选择「${missing.label}」开或关`;
-  if (value.preset === null) return "请在剪辑包选项中选择剪辑预设";
   if (value.screenCamera) {
     if (!value.sourceFolderField) return "录屏 + 实拍模式已打开，请选择素材文件夹命名字段";
     if (!(value.sourceRoots ?? []).some((root) => root.path.trim() !== "")) return "录屏 + 实拍模式已打开，请填写素材路径";
@@ -105,7 +98,7 @@ export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields =
     onChange({ ...options, sourceRoots: next.length ? next : null });
   return <fieldset className="feishu-config-card feishu-package-options" disabled={disabled}>
     <legend>剪辑包选项</legend>
-    <p className="feishu-execution-help">这些选项随每次运行交给剪辑包；启用学科前四项都需要选择。</p>
+    <p className="feishu-execution-help">这些选项随每次运行交给剪辑包；启用学科前三项都需要选择。</p>
     {SWITCHES.map((item) => <div className="feishu-package-option" key={item.key} role="radiogroup" aria-label={item.label}>
       <span className="feishu-package-option-label">{item.label}</span>
       {([true, false] as const).map((enabled) => <label key={String(enabled)} className="feishu-package-option-choice">
@@ -119,14 +112,6 @@ export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields =
         <span><strong>{enabled ? "开" : "关"}</strong>：{enabled ? item.on : item.off}</span>
       </label>)}
     </div>)}
-    <label className="feishu-package-option">
-      <span className="feishu-package-option-label">剪辑预设</span>
-      <select aria-label="剪辑预设" value={options.preset ?? ""}
-        onChange={(event) => onChange({ ...options, preset: (event.target.value || null) as FeishuPackagePreset | null })}>
-        <option value="">请选择剪辑预设</option>
-        {PACKAGE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
-      </select>
-    </label>
     <label className="feishu-package-option">
       <span className="feishu-package-option-label">剪辑强度</span>
       <select
