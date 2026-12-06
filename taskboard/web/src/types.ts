@@ -461,12 +461,17 @@ export type FeishuZipWorkflowConfig = Pick<FeishuSubjectConfig,
 /** Preset names shared with auto-cut-autoedit; do not rename. */
 export type FeishuPackagePreset = "politics-fine" | "civics-medium" | "english-dub" | "general-medium";
 
+/** Edit intensity shared with auto-cut-autoedit (`package_options.strength`); do not rename. */
+export type FeishuPackageStrength = "轻剪" | "中剪" | "精剪";
+
 /** document_edit_zip options. Null while drafting; all four must be set to enable. */
 export interface FeishuPackageOptions {
   selfEdit: boolean | null;
   defaultSfx: boolean | null;
   bgm: boolean | null;
   preset: FeishuPackagePreset | null;
+  /** 剪辑强度；未设置时按中剪。 */
+  strength?: FeishuPackageStrength | null;
   /** Optional: the screen + camera mode; the two settings below only apply while it is on. */
   screenCamera?: boolean | null;
   /** The record field whose value names a lesson's material folder. */

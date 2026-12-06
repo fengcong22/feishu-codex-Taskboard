@@ -405,13 +405,20 @@ test("document_edit_zip run inputs hand the subject's package options to the man
     const result = await prepareFeishuRunInputs(request);
     const manifest = JSON.parse(await readFile(result.manifestPath, "utf8"));
     assert.deepEqual(manifest.package_options, {
-      self_edit: false, default_sfx: true, bgm: false, preset: "politics-fine",
+      self_edit: false, default_sfx: true, bgm: false, preset: "politics-fine", strength: "中剪",
     });
     assert.equal(result.manifestSha256, sourceManifestSha256(manifest, { workflowTemplate: EDIT_TEMPLATE }));
     // The options are part of the hashed identity: different options, different hash.
     const changed = sourceManifestSha256({ ...manifest, package_options: { ...manifest.package_options, bgm: true } },
       { workflowTemplate: EDIT_TEMPLATE });
     assert.notEqual(changed, result.manifestSha256);
+    // A subject that names a strength sends it; the default above only fills an unset one.
+    request.subjectVersion.packageOptions = { ...PACKAGE_OPTIONS, strength: "精剪" };
+    const strong = await prepareFeishuRunInputs({ ...request, run: { ...request.run, runId: "run-strength" } });
+    const strongManifest = JSON.parse(await readFile(strong.manifestPath, "utf8"));
+    assert.equal(strongManifest.package_options.strength, "精剪");
+    assert.equal(strong.manifestSha256, sourceManifestSha256(strongManifest, { workflowTemplate: EDIT_TEMPLATE }));
+    assert.notEqual(strong.manifestSha256, result.manifestSha256);
   } finally {
     await rm(fixtureData.dataDirectory, { recursive: true, force: true });
     await rm(fixtureData.packageRoot, { recursive: true, force: true });
