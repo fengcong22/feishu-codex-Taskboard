@@ -116,6 +116,27 @@ describe("剪辑强度", () => {
   });
 });
 
+describe("剪辑预设已停用", () => {
+  it("界面不再渲染剪辑预设，只留剪辑强度", () => {
+    render(<Harness />);
+    expect(screen.queryByLabelText("剪辑预设")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "剪辑预设" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "剪辑强度" })).toBeTruthy();
+    expect(screen.getByText(/启用学科前三项都需要选择/u)).toBeTruthy();
+  });
+
+  it("不选预设也能通过启用前检查", () => {
+    expect(packageOptionsIncompleteReason({ selfEdit: true, defaultSfx: false, bgm: false, preset: null })).toBeNull();
+    expect(packageOptionsIncompleteReason({ ...COMPLETE })).toBeNull();
+  });
+
+  it("保存时补通用预设，旧配置保留原值", () => {
+    expect(packageOptionsForSave(EMPTY_PACKAGE_OPTIONS).preset).toBe("general-medium");
+    expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, preset: "english-dub" }).preset).toBe("english-dub");
+    expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, preset: "politics-fine" }).preset).toBe("politics-fine");
+  });
+});
+
 describe("保存前的整理与检查", () => {
   it("空行和空值不上送，开关存成布尔值", () => {
     const saved = packageOptionsForSave({
