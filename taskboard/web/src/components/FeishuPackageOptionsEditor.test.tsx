@@ -97,6 +97,25 @@ describe("素材路径", () => {
   });
 });
 
+describe("剪辑强度", () => {
+  it("默认中剪，可以选成精剪", () => {
+    render(<Harness />);
+    const select = screen.getByLabelText("剪辑强度") as HTMLSelectElement;
+    expect(select.value).toBe("中剪");
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(["轻剪", "中剪", "精剪"]);
+    fireEvent.change(select, { target: { value: "精剪" } });
+    expect((screen.getByLabelText("剪辑强度") as HTMLSelectElement).value).toBe("精剪");
+  });
+
+  it("保存时带上强度，没有设置按中剪", () => {
+    expect(packageOptionsForSave(EMPTY_PACKAGE_OPTIONS).strength).toBe("中剪");
+    expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, strength: "精剪" }).strength).toBe("精剪");
+    expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, strength: "轻剪" }).strength).toBe("轻剪");
+    expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, strength: null }).strength).toBe("中剪");
+    expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, strength: undefined }).strength).toBe("中剪");
+  });
+});
+
 describe("保存前的整理与检查", () => {
   it("空行和空值不上送，开关存成布尔值", () => {
     const saved = packageOptionsForSave({

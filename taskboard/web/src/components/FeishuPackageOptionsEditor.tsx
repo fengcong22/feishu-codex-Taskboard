@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { checkSourceRoot, type SourceRootCheck } from "../api";
-import type { FeishuFieldMetadata, FeishuPackageOptions, FeishuPackagePreset } from "../types";
+import type {
+  FeishuFieldMetadata, FeishuPackageOptions, FeishuPackagePreset, FeishuPackageStrength,
+} from "../types";
 
 /** Switches handed to auto-cut-autoedit (document_edit_zip) through the source manifest. */
 const SWITCHES: Array<{ key: "selfEdit" | "defaultSfx" | "bgm"; label: string; on: string; off: string }> = [
@@ -31,7 +33,16 @@ export const PACKAGE_PRESETS: Array<{ id: FeishuPackagePreset; label: string }> 
   { id: "general-medium", label: "通用" },
 ];
 
-export const EMPTY_PACKAGE_OPTIONS: FeishuPackageOptions = { selfEdit: null, defaultSfx: null, bgm: null, preset: null };
+/** How hard the package cuts; sent as `package_options.strength`. */
+export const PACKAGE_STRENGTHS: Array<{ id: FeishuPackageStrength; label: string; hint: string }> = [
+  { id: "轻剪", label: "轻剪", hint: "只剪停顿、口吃、重录、杂音" },
+  { id: "中剪", label: "中剪（默认）", hint: "再加上“呃/嗯”和卡顿的“这个”" },
+  { id: "精剪", label: "精剪", hint: "建议里的语气词、空话、复述也剪" },
+];
+
+export const EMPTY_PACKAGE_OPTIONS: FeishuPackageOptions = {
+  selfEdit: null, defaultSfx: null, bgm: null, preset: null, strength: "中剪",
+};
 
 const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|\/)/u;
 
@@ -55,6 +66,7 @@ export function packageOptionsForSave(options: FeishuPackageOptions): FeishuPack
     screenCamera: options.screenCamera === true,
     sourceFolderField: options.sourceFolderField ?? null,
     sourceRoots: roots.length ? roots : null,
+    strength: options.strength ?? "中剪",
   };
 }
 
@@ -113,6 +125,20 @@ export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields =
         onChange={(event) => onChange({ ...options, preset: (event.target.value || null) as FeishuPackagePreset | null })}>
         <option value="">请选择剪辑预设</option>
         {PACKAGE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
+      </select>
+    </label>
+    <label className="feishu-package-option">
+      <span className="feishu-package-option-label">剪辑强度</span>
+      <select
+        aria-label="剪辑强度"
+        value={options.strength ?? "中剪"}
+        onChange={(event) => onChange({
+          ...options,
+          strength: event.target.value as FeishuPackageOptions["strength"],
+        })}
+      >
+        {PACKAGE_STRENGTHS.map((item) =>
+          <option key={item.id} value={item.id}>{item.label}：{item.hint}</option>)}
       </select>
     </label>
     <div className="feishu-package-option" role="radiogroup" aria-label="录屏 + 实拍模式">

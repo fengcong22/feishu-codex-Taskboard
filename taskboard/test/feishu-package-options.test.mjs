@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { createTaskboardServer } from "../server/index.mjs";
-import { normalizePackageOptions } from "../shared/feishu-package-options.mjs";
+import { manifestPackageOptions, normalizeManifestPackageOptions, normalizePackageOptions } from "../shared/feishu-package-options.mjs";
 
 const SUBJECT = "bas_options:tbl_civics";
 const TARGET = "bas_options:tbl_politics";
@@ -112,6 +112,37 @@ test("package options are canonical, nullable while drafting and complete when r
   ]) assert.throws(() => normalizePackageOptions(value), { code });
   for (const key of Object.keys(OPTIONS)) {
     assert.throws(() => normalizePackageOptions({ ...OPTIONS, [key]: null }, { requireComplete: true }), { code: "PACKAGE_OPTIONS_REQUIRED" });
+  }
+});
+
+test("the edit strength is optional in a subject and sent as 中剪 when unset", () => {
+  // Manifest side: an unset strength is filled with the default the package also assumes.
+  assert.equal(manifestPackageOptions({ ...OPTIONS }).strength, "中剪");
+  for (const strength of ["轻剪", "中剪", "精剪"]) {
+    assert.equal(manifestPackageOptions({ ...OPTIONS, strength }).strength, strength);
+    assert.equal(normalizePackageOptions({ ...OPTIONS, strength }).strength, strength);
+  }
+  assert.throws(() => manifestPackageOptions({ ...OPTIONS, strength: "狠剪" }), { code: "INVALID_FIELD" });
+  assert.throws(() => normalizePackageOptions({ ...OPTIONS, strength: "狠剪" }), { code: "INVALID_FIELD" });
+  assert.throws(() => normalizePackageOptions({ ...OPTIONS, strength: "中" }), { code: "INVALID_FIELD" });
+  assert.throws(() => normalizePackageOptions({ ...OPTIONS, strength: true }), { code: "INVALID_FIELD" });
+
+  // A subject that never set it keeps no key, so an older saved configuration is unchanged.
+  assert.equal(Object.hasOwn(normalizePackageOptions({}), "strength"), false);
+  assert.equal(Object.hasOwn(normalizePackageOptions(OPTIONS), "strength"), false);
+  assert.equal(Object.hasOwn(normalizePackageOptions({ ...OPTIONS, strength: null }), "strength"), false);
+  // An unknown neighbouring field is still refused.
+  assert.throws(() => normalizePackageOptions({ ...OPTIONS, intensity: "精剪" }), { code: "UNKNOWN_FIELD" });
+});
+
+test("package_options.strength is validated in a manifest and stays optional", () => {
+  const manifest = { self_edit: true, default_sfx: true, bgm: false, preset: "civics-medium" };
+  for (const strength of ["轻剪", "中剪", "精剪"]) {
+    assert.equal(normalizeManifestPackageOptions({ ...manifest, strength }).strength, strength);
+  }
+  assert.deepEqual(normalizeManifestPackageOptions(manifest), manifest);
+  for (const strength of ["狠剪", "", null, true, 1]) {
+    assert.throws(() => normalizeManifestPackageOptions({ ...manifest, strength }), { code: "INVALID_FIELD" });
   }
 });
 

@@ -9,12 +9,16 @@ export const EDIT_PACKAGE_TEMPLATE_ID = "document_edit_zip";
 export const PACKAGE_OPTION_PRESETS = Object.freeze(["politics-fine", "civics-medium", "english-dub", "general-medium"]);
 const SWITCHES = Object.freeze(["selfEdit", "defaultSfx", "bgm"]);
 const KEYS = Object.freeze([...SWITCHES, "preset"]);
+// Edit intensity. Optional in a subject's options (an unset subject is treated as `中剪` when its
+// manifest is built), so older saved subjects stay byte-identical instead of gaining a key.
+const STRENGTHS = Object.freeze(["轻剪", "中剪", "精剪"]);
+const DEFAULT_STRENGTH = "中剪";
 const MANIFEST_KEYS = Object.freeze({ selfEdit: "self_edit", defaultSfx: "default_sfx", bgm: "bgm", preset: "preset" });
 // Optional: the screen + camera mode (a lesson is a screen recording and a camera clip, kept on the
 // NAS). `screenCamera: true` turns it on; `sourceFolderField` is the PMO field whose value names the
 // lesson's folder, found under one of `sourceRoots` (absolute folders typed in by hand). An absent
 // or null value is dropped so older subject snapshots stay byte-identical.
-const OPTIONAL_KEYS = Object.freeze(["screenCamera", "sourceFolderField", "sourceRoots"]);
+const OPTIONAL_KEYS = Object.freeze(["screenCamera", "sourceFolderField", "sourceRoots", "strength"]);
 const FIELD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/u;
 const ROOT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
 const MAX_SOURCE_ROOTS = 16;
@@ -96,6 +100,12 @@ export function normalizePackageOptions(value, { requireComplete = false } = {})
     throw new PackageOptionsError("INVALID_FIELD", "packageOptions.preset is not supported", "packageOptions.preset");
   }
   result.preset = preset;
+  const strength = value.strength ?? null;
+  if (strength !== null && !STRENGTHS.includes(strength)) {
+    throw new PackageOptionsError("INVALID_FIELD", "packageOptions.strength is invalid", "packageOptions.strength");
+  }
+  // An unset strength is left out, so a subject saved before it existed stays as it was.
+  if (strength) result.strength = strength;
   const screenCamera = value.screenCamera ?? null;
   if (screenCamera !== null && typeof screenCamera !== "boolean") {
     throw new PackageOptionsError("INVALID_FIELD", "packageOptions.screenCamera must be true or false", "packageOptions.screenCamera");
@@ -125,6 +135,8 @@ export function normalizePackageOptions(value, { requireComplete = false } = {})
 export function manifestPackageOptions(packageOptions, { subjectName } = {}) {
   const options = normalizePackageOptions(packageOptions, { requireComplete: true });
   const result = Object.fromEntries(KEYS.map((key) => [MANIFEST_KEYS[key], options[key]]));
+  // The package treats a missing strength as `中剪`; send the default explicitly anyway.
+  result.strength = options.strength ?? DEFAULT_STRENGTH;
   // The table name gives autoedit the subject (series still comes from the course name).
   const name = typeof subjectName === "string" ? subjectName.trim() : "";
   if (name && name.length <= MAX_SUBJECT_NAME && !name.includes("\0")) result.subject_name = name;
@@ -141,10 +153,10 @@ export function sourceFolderOptions(packageOptions) {
   return { field: options.sourceFolderField ?? null, roots: options.sourceRoots ?? null };
 }
 
-/** Validate a manifest's `package_options`: exactly the four keys, all set. */
+/** Validate a manifest's `package_options`: the four required keys, plus optional `strength`. */
 export function normalizeManifestPackageOptions(value) {
   if (!plainObject(value)) throw new PackageOptionsError("INVALID_FIELD", "package_options must be an object", "package_options");
-  const allowed = [...Object.values(MANIFEST_KEYS), "subject_name"];
+  const allowed = [...Object.values(MANIFEST_KEYS), "subject_name", "strength"];
   const unknown = Object.keys(value).find((key) => !allowed.includes(key));
   if (unknown) throw new PackageOptionsError("UNKNOWN_FIELD", `package_options.${unknown} is unsupported`, `package_options.${unknown}`);
   const result = {};
@@ -159,6 +171,12 @@ export function normalizeManifestPackageOptions(value) {
     throw new PackageOptionsError("INVALID_FIELD", "package_options.preset is invalid", "package_options.preset");
   }
   result.preset = value.preset;
+  if (Object.hasOwn(value, "strength")) {
+    if (!STRENGTHS.includes(value.strength)) {
+      throw new PackageOptionsError("INVALID_FIELD", "package_options.strength is invalid", "package_options.strength");
+    }
+    result.strength = value.strength;
+  }
   if (Object.hasOwn(value, "subject_name")) {
     const name = value.subject_name;
     if (typeof name !== "string" || !name.trim() || name !== name.trim() || name.length > MAX_SUBJECT_NAME || name.includes("\0")) {

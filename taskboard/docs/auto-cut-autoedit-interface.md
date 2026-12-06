@@ -69,13 +69,13 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
 学科配置字段 `packageOptions`：
 
 ```json
-{ "selfEdit": true, "defaultSfx": true, "bgm": false, "preset": "civics-medium" }
+{ "selfEdit": true, "defaultSfx": true, "bgm": false, "preset": "civics-medium", "strength": "中剪" }
 ```
 
 素材清单 `source-manifest.json` 顶层字段 `package_options`：
 
 ```json
-{ "self_edit": true, "default_sfx": true, "bgm": false, "preset": "civics-medium" }
+{ "self_edit": true, "default_sfx": true, "bgm": false, "preset": "civics-medium", "strength": "中剪" }
 ```
 
 | 字段 | 页面名称 | 开（`true`） | 关（`false`） |
@@ -87,6 +87,14 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
 `preset`（剪辑预设）只能是 `politics-fine`（政治精剪）、`civics-medium`（道法中剪）、`english-dub`（英语配音）、
 `general-medium`（通用）之一。
 
+`strength`（剪辑强度）可以留空，不设时按 `中剪`；非空时只能是 `轻剪`、`中剪`、`精剪` 之一：
+
+| 取值 | 页面名称 | 剪什么 |
+|---|---|---|
+| `轻剪` | 轻剪 | 只剪停顿、口吃、重录、杂音 |
+| `中剪` | 中剪（默认） | 再加上“呃/嗯”和卡顿的“这个” |
+| `精剪` | 精剪 | 建议里的语气词、空话、复述也剪 |
+
 规则：
 
 - 只有包模板是 `document_edit_zip` 的学科配置能带 `packageOptions`。保存草稿、保存包配置、启用、
@@ -94,13 +102,16 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
   旧版整体 PATCH 把学科从本模板切到其他包时，继承来的选项不跟过去。
 - 草稿可以先留空（值为 `null`）；启用时四项都必须明确填写，三个开关必须是 `true` 或 `false`，
   否则报 `PACKAGE_OPTIONS_REQUIRED`，学科不变、也不会同步给 Bridge。值不合法报 `INVALID_FIELD`。
+- `strength` 不属于必须填写的那四项：学科没设时素材清单写 `中剪`，而学科快照里不写这个键，
+  旧配置保存后保持原样；设了就必须是三个取值之一，否则 `INVALID_FIELD`。
 - `packageOptions` 和其他配置一样：保存会产生新的包配置修订，启用会产生新的学科配置版本并冻结在该版本快照里；
   学科共享导出/导入、整体配置导出/导入都会带上它（它不是本机路径，不会被清空）。
 - 运行时取任务冻结的学科版本：模板是 `document_edit_zip` 才写 `package_options`，四项不全时在准备输入阶段
   阻断为 `AUTOCUT_PACKAGE_OPTIONS_MISSING`，不建运行目录。Lite（`document_draft_zip`）的素材清单永远不带这个字段；
   素材清单校验只在本模板下接受它，其他模板遇到即 `SOURCE_MANIFEST_FIELD_UNSUPPORTED`。
 - `package_options` 计入素材清单哈希（`CODEX_AUTOCUT_SOURCE_MANIFEST_SHA256`），改了选项的新运行哈希随之变化。
-- 页面：所选剪辑包是 `document_edit_zip` 时，「基础与执行」里显示这三个开关和剪辑预设下拉框；选其他包时不显示。
+- 页面：所选剪辑包是 `document_edit_zip` 时，「基础与执行」里显示这三个开关、剪辑预设下拉框和剪辑强度下拉框
+  （剪辑强度默认中剪）；选其他包时不显示。
 
 ## 5. 多选触发字段（对所有 ZIP 模板生效）
 

@@ -74,7 +74,9 @@ test("sourceFolderOptions is null with the mode off, and reports missing halves 
 test("manifest options carry the table name but never the source settings", () => {
   const subject = { ...BASE, sourceFolderField: FIELD, sourceRoots: ROOTS };
   assert.deepEqual(manifestPackageOptions(subject),
-    { self_edit: true, default_sfx: false, bgm: false, preset: "general-medium" });
+    { self_edit: true, default_sfx: false, bgm: false, preset: "general-medium", strength: "中剪" });
+  // A subject that names its own strength sends that instead of the default.
+  assert.equal(manifestPackageOptions({ ...subject, strength: "精剪" }).strength, "精剪");
   const named = manifestPackageOptions(subject, { subjectName: " 高中化学 " });
   assert.equal(named.subject_name, "高中化学");
   assert.deepEqual(normalizeManifestPackageOptions(named), named);
