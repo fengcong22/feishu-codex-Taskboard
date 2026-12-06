@@ -20,7 +20,8 @@ function invalidManifest() {
 
 function normalizeVersion(value) {
   if (typeof value !== "string") throw invalidManifest();
-  const match = value.trim().match(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u);
+  const trimmed = value.trim();
+  const match = trimmed.match(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u);
   if (!match) throw invalidManifest();
   return `${match[1]}.${match[2]}.${match[3]}`;
 }
@@ -102,6 +103,32 @@ function collisionSafeIdentity(pluginName, existingPackages) {
 
 function displayName(pluginName, pluginVersion) {
   return `${pluginName.slice(0, 1).toUpperCase()}${pluginName.slice(1)}${pluginVersion}`;
+}
+
+/**
+ * The version the installer recorded for this workspace, when it is installed on this machine
+ * (2026-12-06). A source checkout keeps its tracked manifests at the base version, so the
+ * commit suffix only exists in the deployment report; reading it here makes the package card
+ * show `0.2.0+4d16096` without dirtying the checkout.
+ */
+async function deployedPluginVersion(workspacePath, pluginName, baseVersion) {
+  const localAppData = process.env.LOCALAPPDATA;
+  if (!localAppData) return null;
+  const filename = path.join(localAppData, "Auto-Cut", pluginName, "deployment-report.json");
+  try {
+    const report = JSON.parse(await readFile(filename, "utf8"));
+    if (report?.deployment_status !== "installed") return null;
+    if (path.resolve(report.workspace_root ?? "") !== path.resolve(workspacePath)) return null;
+    if (typeof report.plugin_version === "string" && report.plugin_version.trim()) {
+      const version = report.plugin_version.trim();
+      normalizeVersion(version);       // validate the shape, keep +<commit> for display
+      return version;
+    }
+    const commit = typeof report.source_commit === "string" ? report.source_commit.trim() : "";
+    return commit ? `${baseVersion}+${commit.slice(0, 8)}` : null;
+  } catch {
+    return null;
+  }
 }
 
 function zipOutputDeclaration(packageInterface, workspacePath) {
@@ -200,16 +227,19 @@ export async function inspectAutoCutPackageWorkspace({ workspacePath, existingPa
   ]);
   const pluginName = requireManifestName(plugin.name);
   const pluginVersion = normalizeVersion(plugin.version);
+  const deployedVersion = await deployedPluginVersion(normalizedWorkspace, pluginName, pluginVersion);
+  const effectivePluginVersion = deployedVersion || pluginVersion;
   const identity = collisionSafeIdentity(pluginName, existingPackages);
   const workflowTemplate = packageWorkflowFromManifest(packageManifest.interface);
   const runtimeVersion = workflowTemplate.id === "vm_pmo_review_video" && packageManifest.embedded_runtime === undefined
     ? null : normalizeVersion(packageManifest.embedded_runtime?.version);
+  const effectiveRuntimeVersion = deployedVersion || runtimeVersion;
   const zipOutput = zipOutputDeclaration(packageManifest.interface, normalizedWorkspace);
 
   return {
-    displayName: displayName(pluginName, pluginVersion),
-    pluginVersion,
-    runtimeVersion,
+    displayName: displayName(pluginName, effectivePluginVersion),
+    pluginVersion: effectivePluginVersion,
+    runtimeVersion: effectiveRuntimeVersion,
     defaultPrompt: defaultPrompt(plugin.interface?.defaultPrompt),
     zipOutput,
     workflowTemplate,
