@@ -72,6 +72,7 @@ import {
 } from "./feishu-directory-operation.mjs";
 import { prepareFeishuRunInputs, resolveFeishuPackageSourceDirectory } from "./feishu-run-inputs.mjs";
 import { checkSourceRoot } from "./feishu-source-folder.mjs";
+import { checkDeliveryRoot } from "./feishu-course-path.mjs";
 import { canonicalJson } from "./feishu-source-manifest.mjs";
 import { stageRegistrationOrigin } from "./feishu-deleted-event.mjs";
 import { createVmApprovalStore } from "./vm-approval-store.mjs";
@@ -6766,6 +6767,23 @@ export function createTaskboardServer(options = {}) {
         return sendJson(response, 200, { result: {
           ok: result.ok, code: result.code ?? null, message: result.message,
           realPath: result.realPath ?? null, folders: result.entries ?? null,
+        } });
+      }
+      if (pathname === "/api/local/settings/delivery-root-check") {
+        // Course delivery: can this computer open the delivery root the subject typed in, and
+        // write into it (the stage ZIPs land under it)? One realpath, one listing and one tiny
+        // probe file; loopback web requests only.
+        assertLocalSettingsRequest();
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        const input = await readLocalSettingsJson();
+        assertAllowedKeys(input, new Set(["path"]));
+        if (typeof input.path !== "string" || input.path.length > 1024) {
+          throw new ApiError(400, "INVALID_PATH", "path must be a string of at most 1024 characters");
+        }
+        const result = await checkDeliveryRoot(input.path);
+        return sendJson(response, 200, { result: {
+          ok: result.ok, code: result.code ?? null, message: result.message,
+          realPath: result.realPath ?? null, folders: result.folders ?? null,
         } });
       }
       if (pathname === "/api/local/autocut/packages"

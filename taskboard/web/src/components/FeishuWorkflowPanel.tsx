@@ -36,7 +36,7 @@ import {
   setFeishuSubjectDisplay,
   setFeishuSubjectEnabled,
 } from "../feishuWorkflow";
-import { ApiError, exportFeishuSubjectWorkflowShare, importFeishuSubjectWorkflowShare, enableFeishuPackageWorkflowDraft, getFeishuPackageWorkflowDraft, saveFeishuPackageWorkflowDraft, listFeishuPackages, refreshFeishuBaseFields } from "../api";
+import { ApiError, checkDeliveryRoot, exportFeishuSubjectWorkflowShare, importFeishuSubjectWorkflowShare, enableFeishuPackageWorkflowDraft, getFeishuPackageWorkflowDraft, saveFeishuPackageWorkflowDraft, listFeishuPackages, refreshFeishuBaseFields, type SourceRootCheck } from "../api";
 import { packageDisplayName } from "../feishuPackageDisplay";
 import { describeDeliveryIssue, firstDeliveryActivationIssue } from "../feishuDeliveryIssues";
 import { RefreshIcon } from "./SemanticIcons";
@@ -708,6 +708,38 @@ function shareDiagnosticMessage(diagnostic: FeishuWorkflowShareDiagnostic): stri
     OPTION_AMBIGUOUS: "目标字段有多个同名选项，导入后请重新选择。",
   };
   return guidance[diagnostic.code] ?? diagnostic.message;
+}
+
+/** The course delivery root: typed in by hand, with a button that checks this computer can reach it
+ * and write into it — the stage ZIPs are created under it later (2026-12-07, like the material
+ * paths on the same settings page). */
+function DeliveryRootRow({ value, onChange }: { value: string; onChange: (path: string) => void }) {
+  const [check, setCheck] = useState<{ path: string; state: "checking" | SourceRootCheck | Error } | null>(null);
+  const current = check && check.path === value ? check.state : null;
+  const runCheck = async () => {
+    const target = value;
+    setCheck({ path: target, state: "checking" });
+    try {
+      setCheck({ path: target, state: await checkDeliveryRoot(target.trim()) });
+    } catch (error) {
+      setCheck({ path: target, state: error instanceof Error ? error : new Error(String(error)) });
+    }
+  };
+  let status: string | null = null;
+  let ok = false;
+  if (current === "checking") status = "正在检测…";
+  else if (current instanceof Error) status = `检测失败：${current.message}`;
+  else if (current) {
+    ok = current.ok;
+    status = current.ok ? `可以访问，也能写入（下面有 ${current.folders ?? 0} 个文件夹）` : current.message;
+  }
+  return <div className="feishu-package-source-root">
+    <input aria-label="课程交付总路径" value={value} onChange={(event) => onChange(event.target.value)} placeholder="例如：W:\交付根目录" />
+    <button type="button" aria-label="检测课程交付总路径"
+      disabled={value.trim() === "" || current === "checking"}
+      onClick={() => { void runCheck(); }}>检测连通性</button>
+    {status && <span role="status" className={ok ? "feishu-execution-help" : "feishu-execution-help feishu-package-inspection-feedback is-error"}>{status}</span>}
+  </div>;
 }
 
 export function FeishuWorkflowPanel({
@@ -2111,7 +2143,7 @@ export function FeishuWorkflowPanel({
           <label className="feishu-delivery-toggle"><input aria-label="启用固定课程目录交付" type="checkbox" checked={Boolean(subjectForm.delivery)} onChange={(event) => setCourseDeliveryEnabled(event.target.checked)} /><span>使用固定课程目录交付 ZIP</span></label>
           {subjectForm.delivery && <>
             <div className="feishu-settings-grid">
-              <label className="feishu-settings-wide"><span>课程交付总路径</span><input aria-label="课程交付总路径" value={subjectForm.delivery.rootPath ?? ""} onChange={(event) => updateDelivery((delivery) => ({ ...delivery, rootPath: event.target.value || null }))} placeholder="例如：W:\\交付根目录" /></label>
+              <label className="feishu-settings-wide"><span>课程交付总路径</span><DeliveryRootRow value={subjectForm.delivery.rootPath ?? ""} onChange={(path) => updateDelivery((delivery) => ({ ...delivery, rootPath: path || null }))} /></label>
                <label><span>课程名称来源</span><select aria-label="课程名称来源" value={subjectForm.delivery.courseNaming.mode} onChange={(event) => updateDelivery((delivery) => ({ ...delivery, courseNaming: { mode: event.target.value as FeishuDeliveryConfig["courseNaming"]["mode"], fieldId: event.target.value === "field" ? delivery.courseNaming.fieldId : null } }))}><option value="reuse_artifact_naming">复用命名字段</option><option value="field">单独指定字段</option></select></label>
                {subjectForm.delivery.courseNaming.mode === "field"
                  ? <label><span>课程名称字段</span><select aria-label="课程名称字段" value={subjectForm.delivery.courseNaming.fieldId ?? ""} onChange={(event) => updateDelivery((delivery) => ({ ...delivery, courseNaming: { mode: "field", fieldId: event.target.value || null } }))}><option value="">选择文本或公式字段</option>{courseNamingFields.map((field) => <option key={field.fieldId} value={field.fieldId}>{field.fieldName}</option>)}</select></label>
