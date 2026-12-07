@@ -11724,6 +11724,20 @@ kbd {
   padding: clamp(24px, 4vw, 52px) clamp(20px, 4.5vw, 64px) 60px;
 }
 
+/* Package subjects stack the general dashboard over the Feishu link health. */
+.dashboard-with-vm-overview {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.dashboard-with-vm-overview > .dashboard-view.dashboard-view {
+  overflow: visible;
+  padding-bottom: 0;
+}
+
 .dashboard-codex-summary {
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr) 36px;

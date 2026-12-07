@@ -10,6 +10,8 @@ type Props = {
   projectId: string | null;
   tasks: Task[];
   onOpenTask: (task: Task) => void;
+  /** Show only link health, for projects whose tasks the VM pipeline does not cover. */
+  healthOnly?: boolean;
 };
 
 const REFRESH_MS = 15_000;
@@ -170,7 +172,7 @@ function automationRow(health: LinkHealth, text: (zh: string, en: string) => str
   };
 }
 
-export function VmOverviewDashboard({ projectId, tasks, onOpenTask }: Props) {
+export function VmOverviewDashboard({ projectId, tasks, onOpenTask, healthOnly = false }: Props) {
   const { text } = useTaskboardI18n();
   const [overview, setOverview] = useState<VmOverview | null>(null);
   const [error, setError] = useState(false);
@@ -215,6 +217,8 @@ export function VmOverviewDashboard({ projectId, tasks, onOpenTask }: Props) {
     const task = taskById.get(taskId);
     if (task) onOpenTask(task);
   }
+
+  if (healthOnly && overview === null) return null;
 
   if (error && overview === null) {
     return (
@@ -281,6 +285,7 @@ export function VmOverviewDashboard({ projectId, tasks, onOpenTask }: Props) {
 
   return (
     <div className="vm-overview">
+      {!healthOnly && (<>
       <div className="vm-overview-kpis">
         {kpiCards.map(card => (
           <article className={`vm-kpi tone-${card.tone}`} key={card.key}>
@@ -411,6 +416,7 @@ export function VmOverviewDashboard({ projectId, tasks, onOpenTask }: Props) {
           </div>
         </div>
       </section>
+      </>)}
 
       {overview.linkHealth && (
         <section className="vm-overview-panel vm-overview-health">

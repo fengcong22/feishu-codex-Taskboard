@@ -148,6 +148,29 @@ function health(overrides: Partial<NonNullable<VmOverview["linkHealth"]>> = {}):
 }
 
 describe("VmOverviewDashboard link health", () => {
+  it("shows only link health for subjects outside the VM pipeline", async () => {
+    body = overview({ linkHealth: health() });
+    render(
+      <TaskboardLanguageProvider language="zh">
+        <VmOverviewDashboard projectId={PROJECT} tasks={[]} onOpenTask={vi.fn()} healthOnly />
+      </TaskboardLanguageProvider>,
+    );
+    expect(await screen.findByText("飞书 Bridge")).toBeTruthy();
+    expect(screen.queryByText("剪辑中")).toBeNull();
+    expect(screen.queryByText("产线漏斗")).toBeNull();
+    expect(screen.queryByText("需要你处理")).toBeNull();
+  });
+
+  it("renders nothing in health-only mode until the overview arrives", () => {
+    failRead = true;
+    const { container } = render(
+      <TaskboardLanguageProvider language="zh">
+        <VmOverviewDashboard projectId={PROJECT} tasks={[]} onOpenTask={vi.fn()} healthOnly />
+      </TaskboardLanguageProvider>,
+    );
+    expect(container.textContent).toBe("");
+  });
+
   it("reports a healthy bridge with how long since the last event", async () => {
     body = overview({ linkHealth: health() });
     renderDashboard();
