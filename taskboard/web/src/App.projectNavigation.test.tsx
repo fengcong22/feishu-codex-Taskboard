@@ -45,6 +45,9 @@ vi.mock("./api", async (importOriginal) => ({
   getUnifiedWorkflowViews: vi.fn(),
   getUnifiedWorkflowStageDisplays: vi.fn(),
   listDevelopmentContexts: vi.fn(),
+  getVmOverview: vi.fn(),
+  getProjectSummary: vi.fn(),
+  listAiChatThreads: vi.fn(),
 }));
 
 // Keep browser preferences isolated from the server-backed storage adapter.
@@ -231,6 +234,34 @@ function completedVmTask() {
   return completed;
 }
 
+function vmOverview(): Awaited<ReturnType<typeof api.getVmOverview>> {
+  return {
+    projectId: FIRST_SUBJECT.projectId, generatedAt: NOW,
+    slot: { activeCount: 0, pendingCount: 0, maxConcurrent: 2, groupName: "editing" },
+    kpis: {
+      editing: 0, waitingApproval: 0, oldestApprovalWaitMs: null, needsAttention: 0,
+      deliveredLast7Days: 0, publishedLast7Days: 0, firstPassRate: null, activeRuns: 0,
+    },
+    attention: [], funnel: [], failures: [], rounds: { one: 0, two: 0, threeOrMore: 0 },
+    durations: {
+      plan: { median: null, p90: null, samples: 0 },
+      render: { median: null, p90: null, samples: 0 },
+      delivery: { median: null, p90: null, samples: 0 },
+    },
+    writebackDeadLetters: 0, archiveFailures: 0,
+    linkHealth: {
+      bridge: {
+        state: "up", checkedAt: NOW, ageMs: 1_000, stale: false, detail: null,
+        listener: { state: "sdk_managed", lastEventAt: null, lastError: null },
+        queue: { pending: 0, processing: 0, retryWait: 0, deadLetter: 0 },
+      },
+      vmSession: null,
+      automaticExecution: { enabled: true, version: 1 },
+      intervalMs: 30_000,
+    },
+  } as Awaited<ReturnType<typeof api.getVmOverview>>;
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
@@ -330,6 +361,8 @@ describe("App project navigation", () => {
     }));
     vi.mocked(api.getUnifiedWorkflowStageDisplays).mockResolvedValue([]);
     vi.mocked(api.listDevelopmentContexts).mockResolvedValue({ workspacePath: null, contexts: [] });
+    vi.mocked(api.getVmOverview).mockResolvedValue(vmOverview());
+    vi.mocked(api.getProjectSummary).mockRejectedValue(new Error("No summary in tests"));
   });
 
   afterEach(() => {
@@ -577,6 +610,54 @@ describe("App project navigation", () => {
     await act(async () => pending.resolve({ enabled: true, version: 2 }));
     expect((screen.getByRole("switch", { name: "自动执行" }) as HTMLInputElement).disabled).toBe(false);
     expect((screen.getByRole("switch") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("shows the general dashboard and link health for a ZIP package subject", async () => {
+    const editing = {
+      ...FIRST_TASK,
+      status: "in_progress",
+      feishuPackageSnapshot: { workflowTemplate: { id: "document_edit_zip", version: 1 } },
+    } as Task;
+    vi.mocked(api.listTasks).mockResolvedValue([editing]);
+    await renderFirstSubject();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+
+    expect(await screen.findByText("Active conversations")).toBeTruthy();
+    expect(await screen.findByText("Link health")).toBeTruthy();
+    expect(screen.queryByText("Pipeline funnel")).toBeNull();
+  });
+
+  it("lists a running local package edit on the all-projects dashboard", async () => {
+    window.history.replaceState(null, "", "/?project=__all_projects__&lang=en");
+    vi.mocked(api.getTaskboardMetadata).mockResolvedValue({ capabilities: { localAiChat: true, automaticExecution: false } });
+    const editing = {
+      ...FIRST_TASK,
+      status: "in_progress",
+      threadId: "thread-zip",
+      feishuPackageSnapshot: { workflowTemplate: { id: "document_edit_zip", version: 1 } },
+    } as Task;
+    vi.mocked(api.listTasks).mockResolvedValue([editing]);
+    vi.mocked(api.listAiChatThreads).mockResolvedValue([{
+      id: "thread-zip", title: editing.title, status: "idle", codexThreadId: null,
+      origin: { projectId: editing.projectId, issueId: editing.id, issueIdentifier: editing.identifier },
+      model: "local", reasoningEffort: "medium", sandbox: "workspace-write", createdAt: NOW, updatedAt: NOW,
+      currentRun: { id: "run-zip", threadId: "thread-zip", status: "running", startedAt: NOW },
+    }] as Awaited<ReturnType<typeof api.listAiChatThreads>>);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Dashboard" }));
+
+    const panel = (await screen.findByText("Active conversations")).closest("section")!;
+    expect(await within(panel as HTMLElement).findByText(editing.title)).toBeTruthy();
+    expect(api.listAiChatThreads).toHaveBeenCalled();
+  });
+
+  it("keeps the VM overview as the dashboard for a VM subject", async () => {
+    completedVmTask();
+    await renderFirstSubject();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+
+    expect(await screen.findByText("Pipeline funnel")).toBeTruthy();
+    expect(screen.queryByText("Active conversations")).toBeNull();
   });
 
   it("keeps task cards when the current sidebar subject is clicked repeatedly", async () => {

@@ -37,6 +37,7 @@ import {
   listArtifactUploads,
   listArchivedTasks,
   listDevelopmentContexts,
+  listAiChatThreads,
   listDeviceWorkspaces,
   listFeishuWorkflowCatalog,
   listProjects,
@@ -394,6 +395,11 @@ const DEFAULT_USER_ACTOR: ActorIdentity = {
 
 const GLOBAL_PROJECT_ID = "local";
 const ALL_PROJECTS_ID = "__all_projects__";
+
+function isVmPackageTask(task: Task) {
+  const template = task.feishuPackageSnapshot?.workflowTemplate;
+  return template?.id === "vm_pmo_review_video" && template.version === 1;
+}
 const ALL_PROJECTS_DEFAULT_BOARD_DISPLAY_SETTINGS: BoardDisplaySettings = {
   ...DEFAULT_BOARD_DISPLAY_SETTINGS,
   mainStatuses: ["backlog", ...DEFAULT_BOARD_DISPLAY_SETTINGS.mainStatuses],
@@ -3218,6 +3224,50 @@ export function App() {
     };
   }, [trackedCodexThreadIdsKey]);
 
+  // AiChat only mounts for a single project, so the all-projects dashboard
+  // reads the in-progress tasks' threads itself to show local package runs.
+  const activeTaskAiThreadIdsKey = activeTaskAiThreadIds.join(",");
+  useEffect(() => {
+    if (!localAiChatAvailable || !isAllProjects) return;
+    const threadIds = new Set(activeTaskAiThreadIds);
+    if (threadIds.size === 0) {
+      setAiThreads((current) => (current.length === 0 ? current : []));
+      return;
+    }
+    const controller = new AbortController();
+    let pending = false;
+    const sync = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const threads = (await listAiChatThreads(controller.signal))
+          .filter((thread) => threadIds.has(thread.id));
+        if (!controller.signal.aborted) {
+          setAiThreads((current) => (
+            JSON.stringify(current) === JSON.stringify(threads) ? current : threads
+          ));
+        }
+      } catch {
+        // Dashboard status is best effort; the next poll retries quietly.
+      } finally {
+        pending = false;
+      }
+    };
+    void sync();
+    const timer = window.setInterval(sync, 3_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [activeTaskAiThreadIdsKey, isAllProjects, localAiChatAvailable]);
+
+  // The VM overview only projects vm_pmo_review_video runs, so subjects using a
+  // ZIP package template also need the general dashboard to show their work.
+  const feishuProjectHasVmTasks = tasks.some(isVmPackageTask);
+  const feishuProjectHasPackageTasks = tasks.some((task) => (
+    Boolean(task.feishuPackageSnapshot?.workflowTemplate) && !isVmPackageTask(task)
+  ));
+
   const tasksByStatus = useMemo(() => {
     return Object.fromEntries(
       TASK_STATUSES.map((status) => [status, filteredTasks.filter((task) => task.status === status)]),
@@ -5399,13 +5449,36 @@ export function App() {
             onOpenTask={openTaskDetail}
             onError={setActionError}
           />
-        ) : boardView === "dashboard" && isSelectedFeishuProject ? (
+        ) : boardView === "dashboard" && isSelectedFeishuProject && !feishuProjectHasPackageTasks ? (
           <VmOverviewDashboard
             key={selectedProjectId}
             projectId={selectedProjectId}
             tasks={tasks}
             onOpenTask={openTaskDetail}
           />
+        ) : boardView === "dashboard" && isSelectedFeishuProject ? (
+          <div className="dashboard-with-vm-overview">
+            <DashboardView
+              key={selectedProjectId}
+              projectId={selectedProjectId}
+              projectCreatedAt={selectedProject?.createdAt ?? null}
+              isAllProjects={false}
+              tasks={tasks}
+              presentations={taskPresentations}
+              currentUser={currentUser}
+              animateSummary={dashboardSummaryAnimatedProjectId !== selectedProjectId}
+              onSummaryAnimationStart={markDashboardSummaryAnimationStarted}
+              onOpenTask={openTaskDetail}
+              onOpenConversation={openTaskConversation}
+            />
+            <VmOverviewDashboard
+              key={`vm-${selectedProjectId}`}
+              projectId={selectedProjectId}
+              tasks={tasks}
+              onOpenTask={openTaskDetail}
+              healthOnly={!feishuProjectHasVmTasks}
+            />
+          </div>
         ) : boardView === "dashboard" && (selectedProject || isAllProjects) ? (
           <DashboardView
             key={selectedProjectId}
