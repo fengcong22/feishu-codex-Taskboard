@@ -1,3 +1,4 @@
+import { promises as fs } from "node:fs";
 import { win32 as path } from "node:path";
 
 const MAX_WINDOWS_PATH_LENGTH = 259;
@@ -255,5 +256,64 @@ export function deriveCourseDestinations(binding) {
       stageId,
       deriveStageDestination(binding, stageId),
     ])),
+  };
+}
+
+/**
+ * Can this computer use `rootPath` as the course delivery root? The syntactic
+ * check above only reads the string; this one touches the filesystem, like the
+ * material-path check on the same settings page (2026-12-07, user request):
+ * the folder must exist, be a directory, and accept a file — the stage ZIPs
+ * are written into `01初稿`… under it later, so a read-only share would only
+ * fail at upload time. Writes one probe file and removes it.
+ */
+export async function checkDeliveryRoot(rootPath) {
+  const value = typeof rootPath === "string" ? rootPath.trim() : "";
+  if (value === "") {
+    return { ok: false, code: "delivery_root_empty", message: "请先填写课程交付总路径" };
+  }
+  let root;
+  try {
+    root = normalizeAbsoluteRoot(value);
+  } catch {
+    return { ok: false, code: "delivery_root_not_absolute", message: "请填写完整的绝对路径，例如 W:/交付根目录" };
+  }
+  let real;
+  try {
+    real = await fs.realpath(root);
+  } catch (error) {
+    const denied = error?.code === "EACCES" || error?.code === "EPERM";
+    return {
+      ok: false,
+      code: denied ? "delivery_root_denied" : "delivery_root_missing",
+      message: denied ? "这台电脑没有访问这个目录的权限" : "这台电脑访问不到这个目录（盘符没映射、网络不通或路径写错）",
+    };
+  }
+  let entries;
+  try {
+    if (!(await fs.stat(real)).isDirectory()) {
+      return { ok: false, code: "delivery_root_not_folder", message: "这个路径不是文件夹" };
+    }
+    entries = await fs.readdir(real, { withFileTypes: true });
+  } catch (error) {
+    const denied = error?.code === "EACCES" || error?.code === "EPERM";
+    return {
+      ok: false,
+      code: denied ? "delivery_root_denied" : "delivery_root_unreadable",
+      message: denied ? "这台电脑没有读取这个目录的权限" : "目录能找到，但读取不了里面的内容",
+    };
+  }
+  const probe = path.join(real, `.taskboard-write-check-${process.pid}-${Date.now()}`);
+  try {
+    await fs.writeFile(probe, "ok");
+    await fs.unlink(probe);
+  } catch {
+    return { ok: false, code: "delivery_root_readonly", message: "目录能打开，但不能写入（交付 ZIP 要写进这个目录）" };
+  }
+  return {
+    ok: true,
+    message: "可以访问，也能写入",
+    realPath: real,
+    folders: entries.filter((entry) => entry.isDirectory()).length,
   };
 }

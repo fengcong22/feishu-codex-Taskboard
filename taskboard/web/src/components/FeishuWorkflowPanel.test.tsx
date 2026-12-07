@@ -10,7 +10,7 @@ import {
   type FeishuStageValue,
 } from "./FeishuStageEditor";
 import { FeishuWorkflowPanel } from "./FeishuWorkflowPanel";
-import { ApiError, enableFeishuPackageWorkflowDraft, getFeishuPackageWorkflowDraft, importFeishuSubjectWorkflowShare, exportFeishuSubjectWorkflowShare, saveFeishuPackageWorkflowDraft, saveFeishuSubjectDraft, listFeishuPackages, listFeishuWorkflowCatalog, refreshFeishuBaseFields } from "../api";
+import { ApiError, checkDeliveryRoot, enableFeishuPackageWorkflowDraft, getFeishuPackageWorkflowDraft, importFeishuSubjectWorkflowShare, exportFeishuSubjectWorkflowShare, saveFeishuPackageWorkflowDraft, saveFeishuSubjectDraft, listFeishuPackages, listFeishuWorkflowCatalog, refreshFeishuBaseFields } from "../api";
 
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
@@ -23,6 +23,7 @@ vi.mock("../api", async (importOriginal) => ({
   listFeishuWorkflowCatalog: vi.fn(),
   importFeishuSubjectWorkflowShare: vi.fn(),
   exportFeishuSubjectWorkflowShare: vi.fn(),
+  checkDeliveryRoot: vi.fn(),
 }));
 
 describe("separate VM package workflow drafts", () => {
@@ -1758,6 +1759,13 @@ describe("FeishuWorkflowPanel shared execution mode", () => {
     expect(within(finalTrigger).getByRole("combobox", { name: "成片触发字段" })).toBeTruthy();
     expect(within(finalTrigger).getByRole("combobox", { name: "成片触发选项" })).toBeTruthy();
     expect(within(storage).queryByRole("region", { name: "成片目录预览" })).toBeNull();
+    vi.mocked(checkDeliveryRoot).mockResolvedValueOnce({ ok: true, code: null, message: "可以访问，也能写入", realPath: "W:/交付根目录", folders: 3 });
+    fireEvent.click(within(storage).getByLabelText("检测课程交付总路径"));
+    await waitFor(() => expect(within(storage).getByRole("status").textContent).toContain("可以访问，也能写入"));
+    expect(checkDeliveryRoot).toHaveBeenCalledWith(expect.stringContaining("交付根目录"));
+    vi.mocked(checkDeliveryRoot).mockResolvedValueOnce({ ok: false, code: "delivery_root_readonly", message: "目录能打开，但不能写入（交付 ZIP 要写进这个目录）", realPath: null, folders: null });
+    fireEvent.click(within(storage).getByLabelText("检测课程交付总路径"));
+    await waitFor(() => expect(within(storage).getByRole("status").textContent).toContain("不能写入"));
 
     fireEvent.click(screen.getByRole("tab", { name: "飞书回写" }));
     const writeback = screen.getByRole("tabpanel", { name: "飞书回写" });

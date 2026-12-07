@@ -381,6 +381,14 @@ export async function checkSourceRoot(path: string): Promise<SourceRootCheck> {
   return data.result;
 }
 
+/** Course delivery: can this computer open (and write) the delivery root? Writes one probe file. */
+export async function checkDeliveryRoot(path: string): Promise<SourceRootCheck> {
+  const data = await request<{ result: SourceRootCheck }>("/api/local/settings/delivery-root-check", {
+    method: "POST", headers: { "X-Taskboard-Client": "web" }, body: JSON.stringify({ path }),
+  });
+  return data.result;
+}
+
 const AI_PROVIDERS = "/api/local/settings/ai-providers";
 const localSettingsWrite = (method: string, body: unknown): RequestInit => (
   { method, headers: { "X-Taskboard-Client": "web" }, body: JSON.stringify(body) });
