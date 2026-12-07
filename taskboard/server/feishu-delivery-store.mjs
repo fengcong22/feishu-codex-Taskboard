@@ -3,6 +3,7 @@ import { win32 as path } from "node:path";
 
 import {
   canonicalCoursePathKey,
+  deriveStageDestination,
   normalizeCourseName,
 } from "./feishu-course-path.mjs";
 
@@ -677,6 +678,29 @@ export function createFeishuDeliveryStore({
     return typeof row?.timestamp === "string" ? row.timestamp : null;
   }
 
+  /**
+   * Why a binding cannot move to another delivery root, or null when it can.
+   * A course moves only while nothing has been published, written back or
+   * created for it under the old root and no upload is queued or running:
+   * every earlier outcome stays tied to the path it actually used.
+   */
+  function rebindBlocker(bindingId) {
+    const id = requireIdentifier(bindingId, "bindingId");
+    if (db.prepare("SELECT 1 FROM feishu_delivery_facts WHERE course_binding_id = ? LIMIT 1").get(id)
+      || db.prepare("SELECT 1 FROM feishu_writeback_outbox WHERE course_binding_id = ? LIMIT 1").get(id)) {
+      return "COURSE_BINDING_HAS_DELIVERIES";
+    }
+    if (db.prepare("SELECT 1 FROM feishu_directory_operations WHERE course_binding_id = ? LIMIT 1").get(id)) {
+      return "COURSE_BINDING_HAS_DIRECTORY_OPERATIONS";
+    }
+    if (db.prepare(`
+      SELECT 1 FROM artifact_uploads WHERE course_binding_id = ? AND status <> 'failed' LIMIT 1
+    `).get(id)) {
+      return "COURSE_BINDING_UPLOAD_ACTIVE";
+    }
+    return null;
+  }
+
   return {
     getCourseBinding(identity) {
       return lookup(identityFrom(identity));
@@ -693,6 +717,107 @@ export function createFeishuDeliveryStore({
       }
     },
     ensureCourseBindingInTransaction: ensureInTransaction,
+    getCourseBindingById(bindingId) {
+      return courseBindingFromRow(db.prepare("SELECT * FROM feishu_course_bindings WHERE id = ?")
+        .get(requireIdentifier(bindingId, "bindingId")));
+    },
+    listCourseBindingRebinds(bindingId) {
+      return db.prepare(`
+        SELECT * FROM feishu_course_binding_rebinds WHERE course_binding_id = ? ORDER BY created_at, id
+      `).all(requireIdentifier(bindingId, "bindingId")).map((row) => ({
+        id: row.id,
+        bindingId: row.course_binding_id,
+        previousActualRoot: row.previous_actual_root,
+        previousCoursePath: row.previous_course_path,
+        actualRoot: row.actual_root,
+        coursePath: row.course_path,
+        subjectVersion: row.subject_version,
+        createdAt: row.created_at,
+      }));
+    },
+    courseBindingRebindBlocker: rebindBlocker,
+    /**
+     * Move one unpublished course binding to a new delivery root and requeue
+     * its failed uploads at the matching stage directory under that root. The
+     * old location is kept in feishu_course_binding_rebinds so ZIPs frozen
+     * with it can still be matched to this binding.
+     */
+    rebindCourseBinding({ bindingId, expectedActualRoot, resolvedPaths, subjectVersion } = {}) {
+      const id = requireIdentifier(bindingId, "bindingId");
+      const expectedRoot = requireText(expectedActualRoot, "expectedActualRoot", { maxLength: 2_048 });
+      const version = requirePositiveInteger(subjectVersion, "subjectVersion");
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const current = courseBindingFromRow(db.prepare("SELECT * FROM feishu_course_bindings WHERE id = ?").get(id));
+        if (!current) fail("COURSE_BINDING_NOT_FOUND", "The course binding does not exist");
+        if (current.actualRoot !== expectedRoot) {
+          fail("COURSE_BINDING_CHANGED", "The course binding changed; reload and try again");
+        }
+        const next = normalizeResolvedPaths(resolvedPaths, current.courseName);
+        if (canonicalCoursePathKey(next.actualRoot) === canonicalCoursePathKey(current.actualRoot)) {
+          fail("COURSE_BINDING_ALREADY_CURRENT", "The course already uses this delivery root");
+        }
+        const blocker = rebindBlocker(id);
+        if (blocker) fail(blocker, "This course already has delivery results under its frozen root");
+        if (db.prepare(`
+          SELECT 1 FROM feishu_course_bindings WHERE canonical_location_key = ? AND id <> ?
+        `).get(next.canonicalLocationKey, id)) {
+          fail("COURSE_PATH_CONFLICT", "The resolved course directory is already bound to another Feishu record");
+        }
+        const timestamp = requireCanonicalTimestamp(now(), "now");
+        db.prepare(`
+          INSERT INTO feishu_course_binding_rebinds (
+            id, course_binding_id, previous_actual_root, previous_course_path,
+            previous_display_path, previous_canonical_location_key, previous_path_kind,
+            actual_root, course_path, subject_version, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          requireText(idFactory(), "idFactory result", { maxLength: 255 }), id,
+          current.actualRoot, current.coursePath, current.displayPath, current.canonicalLocationKey,
+          current.pathKind, next.actualRoot, next.coursePath, version, timestamp,
+        );
+        db.prepare(`
+          UPDATE feishu_course_bindings
+          SET actual_root = ?, course_path = ?, display_path = ?, canonical_location_key = ?,
+              path_kind = ?, updated_at = ?
+          WHERE id = ?
+        `).run(next.actualRoot, next.coursePath, next.displayPath, next.canonicalLocationKey,
+          next.pathKind, timestamp, id);
+        const rebound = courseBindingFromRow(db.prepare("SELECT * FROM feishu_course_bindings WHERE id = ?").get(id));
+        const failed = db.prepare(`
+          SELECT upload.id, upload.artifact_id, run.stage_id
+          FROM artifact_uploads AS upload
+          LEFT JOIN feishu_autocut_runs AS run ON run.run_id = upload.run_id
+          WHERE upload.course_binding_id = ? AND upload.status = 'failed'
+          ORDER BY upload.created_at, upload.id
+        `).all(id);
+        const requeuedUploadIds = [];
+        for (const upload of failed) {
+          if (!DELIVERY_STAGE_IDS.has(upload.stage_id)) {
+            fail("ARTIFACT_DELIVERY_BINDING_INVALID", "A failed upload is not tied to a delivery stage");
+          }
+          const targetPath = deriveStageDestination(rebound, upload.stage_id);
+          if (db.prepare(`
+            SELECT 1 FROM artifact_uploads WHERE artifact_id = ? AND target_path = ? AND id <> ?
+          `).get(upload.artifact_id, targetPath, upload.id)) {
+            fail("COURSE_BINDING_UPLOAD_ACTIVE", "The ZIP already has an upload for the new directory");
+          }
+          db.prepare(`
+            UPDATE artifact_uploads
+            SET target_path = ?, publication_root_path = ?, status = 'queued',
+                error_code = NULL, error_message = NULL, started_at = NULL, completed_at = NULL,
+                updated_at = ?, claim_token = NULL, lease_until = NULL
+            WHERE id = ? AND status = 'failed'
+          `).run(targetPath, rebound.actualRoot, timestamp, upload.id);
+          requeuedUploadIds.push(upload.id);
+        }
+        db.exec("COMMIT");
+        return { binding: rebound, requeuedUploadIds };
+      } catch (error) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw error;
+      }
+    },
     getWritebackIntent(id) {
       return lookupWritebackIntent(requireIdentifier(id, "id"));
     },

@@ -132,6 +132,7 @@ import copyIdIcon from "../assets/figma-taskboard/copy-id.svg";
 import copyLinkIcon from "../assets/figma-taskboard/copy-link.svg";
 import { DescriptionDocument } from "./DescriptionDocument";
 import { AutoCutRunSummary } from "./AutoCutRunSummary";
+import { CourseBindingRebind } from "./CourseBindingRebind";
 import { VmPmoRunReview } from "./VmPmoRunReview";
 import { VmPmoAiTranscript } from "./VmPmoAiTranscript";
 
@@ -2390,6 +2391,13 @@ export function TaskDetail({
                             <span>SHA-256 {upload.sha256}</span>
                             {upload.status === "failed" && upload.errorMessage && (
                               <span className="artifact-upload-error">{upload.errorMessage}</span>
+                            )}
+                            {upload.status === "failed" && upload.errorCode === "DELIVERY_ROOT_UNAVAILABLE" && (
+                              <CourseBindingRebind
+                                taskId={currentTask.id}
+                                taskVersion={currentTask.version}
+                                onRebound={(uploads) => uploads.forEach(updateArtifactUpload)}
+                              />
                             )}
                           </div>
                           {upload.status === "failed" && (

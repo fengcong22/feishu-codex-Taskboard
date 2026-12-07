@@ -1872,3 +1872,36 @@ export function resolvePersistedAttachmentUrl(value: string): string {
   }
   return value;
 }
+
+export interface TaskCourseBinding {
+  bindingId: string;
+  courseName: string;
+  actualRoot: string;
+  coursePath: string;
+  currentRoot: string | null;
+  rebindable: boolean;
+  blocker: string | null;
+}
+
+export async function getTaskCourseBinding(taskId: string, signal?: AbortSignal): Promise<TaskCourseBinding> {
+  const data = await request<{ courseBinding: TaskCourseBinding }>(
+    `/api/local/tasks/${encodeURIComponent(taskId)}/course-binding`,
+    { signal, headers: { "X-Taskboard-Client": "web" } },
+  );
+  return data.courseBinding;
+}
+
+export async function rebindTaskCourseBinding(
+  taskId: string,
+  version: number,
+  expectedActualRoot: string,
+): Promise<{ courseBinding: TaskCourseBinding; uploads: ArtifactUpload[] }> {
+  return request<{ courseBinding: TaskCourseBinding; uploads: ArtifactUpload[] }>(
+    `/api/local/tasks/${encodeURIComponent(taskId)}/course-binding/rebind`,
+    {
+      method: "POST",
+      headers: { "X-Taskboard-Client": "web" },
+      body: JSON.stringify({ version, expectedActualRoot }),
+    },
+  );
+}

@@ -19,6 +19,8 @@ Bridge 和 Taskboard 只绑定本机 loopback（`127.0.0.1`），不得改成 LA
 
 若 render 子进程已关闭，且原 run 精确停在 `needs_attention/VM_PMO_START_EVIDENCE_FAILED`、没有结果文件、MP4 或交付证据，可由用户通过 loopback 本机接口按当前任务版本手动恢复一次渲染。恢复前重新验证原审批 `ready`、采集回执、素材 SHA 和已保存规划 SHA；沿用原 task/run、审批及下载，不重新 ASR 或规划，保留首次启动时间证据。待启动的人工恢复仍受当前本机自动剪辑开关约束，关闭开关取消尚未开始的恢复；调用 spawn 前须持久记录启动意向，重启后不得将结果未知的启动意向重新开放为一次恢复。其他有 render 启动证据的 run 不开放此恢复，启动时不得自动恢复。VM 最新阶段判定忽略已归档的误触发任务，但仍以未归档的新阶段任务阻止旧轮次回写。
 
+三阶段课程交付的课程绑定在首次登记时冻结总路径。只有用户可通过 loopback 本机接口 `POST /api/local/tasks/:id/course-binding/rebind`（`x-taskboard-client: web`、当前任务版本与改绑前总路径）把一门课改绑到学科当前启用版本的总路径，且仅限这门课尚无交付事实、飞书回写、成片目录操作，也没有排队、上传中或已上传的 ZIP；当前总路径须通过连通性检测。改绑保留旧路径记录，并把该课程所有失败的上传改到新阶段目录重新排队；以旧路径冻结的后续 ZIP 按改绑历史识别后发布到新路径。模拟任务不得改绑，Bridge 不会自动改绑。
+
 旧版校验器将合法的画面/语音同步 cue 误判为 `PLAN_INVALID` 时，仅允许人工通过本机 loopback 接口对同一 `needs_attention/PLAN_INVALID` run 重新校验已经保存的 ready 计划；要求任务版本匹配、原审批仍为 `ready`、获批采集回执和源 SHA 有效，并确认尚无 render 启动、结果或 MP4 证据。校验成功后沿用原 plan/run 继续渲染，不重新规划、识别、申请或下载；失败仍停在原状态，其他 `needs_attention` 不开放此恢复。
 
 v3 成片渲染完成后，若质检因旧版 Taskboard 读不懂报告停在 `needs_attention/QA_REPORT_INVALID`，或因旧版剪辑包误判停在 `blocked/VM_PMO_QA_FAILED`，只允许人工通过本机 loopback 接口 `POST /api/local/tasks/:id/vm-pmo-qa-retry` 对同一份成片重新质检一次；要求任务版本匹配、本次明确授权识别成片音轨与写入新的本机质检文件（`runConsent: {"allowVideoAudioAsr":true,"allowLocalQaOutput":true}`），重新验证原审批仍为 `ready`、获批采集回执和源 SHA 有效，并复核 render 回执与 MP4 仍绑定已保存计划的 SHA，且尚无制品、交付或完成证据。旧质检文件（回执、报告、复核请求、导出帧、AI 复核）先以不覆盖方式移到运行目录外的 `qa-archive/<attempt>-qa-1/` 保留，成片的反向识别结果绑定同一 MP4 原地复用；随后只运行包 `qa`，不重新规划、识别原片、申请、下载或渲染，首次 render 启动证据保留，QA 启动时间单独记录。待启动的重新质检仍受本机自动剪辑开关约束；每轮最多一次，再次失败仍停在原阻断，其他错误不开放此恢复。
