@@ -338,6 +338,9 @@ test("Bridge and the source manifest accept review none only for an autoedit ini
   });
   const editTemplate = { workflowTemplate: { id: "document_edit_zip", version: 1 } };
   assert.deepEqual(normalizeSourceManifest(manifest("initial"), editTemplate).sources.review, { kind: "none" });
+  // 修改初稿 reads the editor's notes on the latest version, not the comments section: allowed.
+  const revise = normalizeSourceManifest({ ...manifest("initial"), initial_trigger: "revise" }, editTemplate);
+  assert.deepEqual([revise.sources.review, revise.initial_trigger], [{ kind: "none" }, "revise"]);
   assert.throws(() => normalizeSourceManifest(manifest("first_review"), editTemplate));
   const extra = manifest("initial");
   extra.sources.review.anchor_text = "意见";
