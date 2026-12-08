@@ -616,7 +616,7 @@ export interface FeishuStageConfig {
   artifactTargetPath?: string | null;
   nameSuffix: string;
   /** document_edit_zip: the review document heading this stage's result is written under. */
-  documentWriteback?: { anchorText: string } | null;
+  documentWriteback?: { anchorText: string; insertAfterText?: string } | null;
 }
 
 export type FeishuStageConfigMap = Record<FeishuStageId, FeishuStageConfig>;

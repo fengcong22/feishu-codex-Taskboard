@@ -207,7 +207,11 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
   }
   const document = object(input.document, "document");
   // Only an autoedit manifest may name the heading the round is written back under.
-  assertAllowed(document, new Set(["field_id", "url", ...(packageOptionsAllowed ? ["writeback_anchor_text"] : [])]), "document");
+  assertAllowed(document, new Set(["field_id", "url",
+    ...(packageOptionsAllowed ? ["writeback_anchor_text", "writeback_insert_after_text"] : [])]), "document");
+  if (document.writeback_insert_after_text !== undefined && document.writeback_anchor_text === undefined) {
+    throw error("document.writeback_insert_after_text requires document.writeback_anchor_text");
+  }
   const sources = object(input.sources, "sources");
   assertAllowed(sources, new Set(["video", "review", "audio"]), "sources");
   const record = input.record === undefined
@@ -230,6 +234,9 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
       url: validateUrl(document.url),
       ...(document.writeback_anchor_text === undefined ? {} : {
         writeback_anchor_text: text(document.writeback_anchor_text, "document.writeback_anchor_text", { max: 512 }),
+      }),
+      ...(document.writeback_insert_after_text === undefined ? {} : {
+        writeback_insert_after_text: text(document.writeback_insert_after_text, "document.writeback_insert_after_text", { max: 512 }),
       }),
     },
     sources: {

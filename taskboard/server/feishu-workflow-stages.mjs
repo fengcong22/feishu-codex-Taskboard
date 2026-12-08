@@ -451,11 +451,24 @@ export const DOCUMENT_WRITEBACK_MAX_CHARS = 512;
  */
 function normalizeDocumentWriteback(value, name) {
   if (value === null || value === undefined) return null;
-  assertKnownKeys(value, new Set(["anchorText", "anchor_text"]), name);
+  assertKnownKeys(value, new Set(["anchorText", "anchor_text", "insertAfterText", "insert_after_text"]), name);
   const anchorText = text(aliasValue(value, "anchorText", ["anchor_text"], name), `${name}.anchorText`, { optional: true });
-  if (anchorText === null) return null;
+  // Where the package creates the heading when the document lacks it: an existing heading the new
+  // one goes after. Optional, and only meaningful alongside the heading itself.
+  const insertAfterText = text(
+    aliasValue(value, "insertAfterText", ["insert_after_text"], name),
+    `${name}.insertAfterText`,
+    { optional: true },
+  );
+  if (anchorText === null) {
+    if (insertAfterText !== null) throw fail(`${name}.insertAfterText requires anchorText`);
+    return null;
+  }
   if ([...anchorText].length > DOCUMENT_WRITEBACK_MAX_CHARS) throw fail(`${name}.anchorText is too long`);
-  return { anchorText };
+  if (insertAfterText === null) return { anchorText };
+  if ([...insertAfterText].length > DOCUMENT_WRITEBACK_MAX_CHARS) throw fail(`${name}.insertAfterText is too long`);
+  if (insertAfterText === anchorText) throw fail(`${name}.insertAfterText must differ from anchorText`);
+  return { anchorText, insertAfterText };
 }
 
 /**

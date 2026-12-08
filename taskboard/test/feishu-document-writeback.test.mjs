@@ -14,6 +14,7 @@ import { validateSubjectConfig as validateBridgeSubject } from "../../src/workfl
 const SUBJECT = "bas_writeback:tbl_civics";
 const EDIT = "auto-cut-autoedit";
 const OLD_EDIT = "auto-cut-autoedit-old";
+const INSERT_EDIT = "auto-cut-autoedit-insert";
 const LITE = "Auto-cut-lite";
 const OPTIONS = { selfEdit: true, defaultSfx: true, bgm: false, preset: "civics-medium" };
 const fields = [
@@ -33,11 +34,15 @@ const TRIGGERS = {
 async function fixture(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "taskboard-writeback-"));
   const zipSource = path.join(directory, "zip-source");
-  const workspaces = Object.fromEntries([EDIT, OLD_EDIT, LITE].map((alias) => [alias, path.join(directory, alias)]));
+  const workspaces = Object.fromEntries([EDIT, OLD_EDIT, INSERT_EDIT, LITE].map((alias) => [alias, path.join(directory, alias)]));
   await Promise.all([mkdir(zipSource), ...Object.values(workspaces).map((dir) => mkdir(dir))]);
   const editInterface = { workflowTemplate: { id: "document_edit_zip", version: 1 }, artifactKind: "edit_zip", zipOutput: { relativeDirectory: "output" } };
   await writeFile(path.join(workspaces[EDIT], "PACKAGE-MANIFEST.json"), JSON.stringify({
     embedded_runtime: { version: "0.1.0" }, interface: { ...editInterface, inputs: ["document_writeback_anchor"] },
+  }));
+  await writeFile(path.join(workspaces[INSERT_EDIT], "PACKAGE-MANIFEST.json"), JSON.stringify({
+    embedded_runtime: { version: "0.1.0" },
+    interface: { ...editInterface, inputs: ["document_writeback_anchor", "document_writeback_insert_after"] },
   }));
   await writeFile(path.join(workspaces[OLD_EDIT], "PACKAGE-MANIFEST.json"), JSON.stringify({
     embedded_runtime: { version: "0.1.0" }, interface: editInterface,
@@ -51,7 +56,8 @@ async function fixture(t) {
   const app = createTaskboardServer({
     dataDirectory: directory,
     codexExecutable: process.execPath,
-    feishuPackages: { packages: { [EDIT]: record(EDIT, edit), [OLD_EDIT]: record(OLD_EDIT, edit), [LITE]: record(LITE) } },
+    feishuPackages: { packages: { [EDIT]: record(EDIT, edit), [OLD_EDIT]: record(OLD_EDIT, edit),
+      [INSERT_EDIT]: record(INSERT_EDIT, edit), [LITE]: record(LITE) } },
     feishuWorkflowSync: async (subject) => { synced.push(structuredClone(subject)); return { ok: true }; },
   });
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -86,7 +92,9 @@ async function fixture(t) {
             enabled: enabled.includes(stageId),
             artifactTargetPath: path.join(directory, "stage-output"),
             trigger: { fieldId: "fld_status", fieldName: "流程", ...TRIGGERS[stageId] },
-            ...(headings[stageId] === undefined ? {} : { documentWriteback: { anchorText: headings[stageId] } }),
+            ...(headings[stageId] === undefined ? {} : {
+              documentWriteback: typeof headings[stageId] === "string" ? { anchorText: headings[stageId] } : headings[stageId],
+            }),
           }];
         })),
         upload: { ...profile.config.upload, artifactSourceMode: "driver_report", artifactSourcePath: zipSource },
@@ -197,4 +205,77 @@ test("only an autoedit source manifest carries the write-back heading", () => {
   assert.equal(edit.document.writeback_anchor_text, "视频初审");
   assert.throws(() => normalizeSourceManifest(manifest, { workflowTemplate: { id: "document_draft_zip", version: 1 } }),
     { code: "SOURCE_MANIFEST_FIELD_UNSUPPORTED" });
+});
+
+test("a package that declares the insert-after input accepts where a missing heading is created", async (t) => {
+  const f = await fixture(t);
+  const saved = await f.save(INSERT_EDIT, { enabled: ["initial", "first_review"], headings: {
+    initial: { anchorText: "视频初审", insertAfterText: "  二、录屏 " }, first_review: "视频终审",
+  } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.config.stages.initial.documentWriteback, { anchorText: "视频初审", insertAfterText: "二、录屏" });
+  assert.deepEqual(saved.body.config.stages.first_review.documentWriteback, { anchorText: "视频终审" });
+  const enabled = await f.enable(INSERT_EDIT);
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+  assert.deepEqual(f.synced.at(-1).stages.initial.documentWriteback, { anchorText: "视频初审", insertAfterText: "二、录屏" });
+
+  for (const bad of [
+    { insertAfterText: "二、录屏" },                                   // no heading of its own
+    { anchorText: "视频初审", insertAfterText: "   " },
+    { anchorText: "视频初审", insertAfterText: "长".repeat(513) },
+    { anchorText: "视频初审", insertAfterText: " 视频初审 " },
+  ]) {
+    const result = await f.save(INSERT_EDIT, { headings: { initial: bad } });
+    assert.equal(result.status, 400, JSON.stringify(bad));
+  }
+});
+
+test("a package without the insert-after input refuses it at activation", async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.save(EDIT, { headings: { initial: { anchorText: "视频初审", insertAfterText: "录屏" } } })).status, 200);
+  const refused = await f.enable(EDIT);
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.error.code, "DOCUMENT_WRITEBACK_INSERT_AFTER_UNSUPPORTED");
+  assert.match(JSON.stringify(refused.body.error), /stages\.initial\.documentWriteback\.insertAfterText/);
+  assert.equal(f.synced.length, 0);
+  assert.equal((await f.save(EDIT, { headings: { initial: "视频初审" } })).status, 200);
+  assert.equal((await f.enable(EDIT)).status, 200);
+});
+
+test("Bridge and the source manifest validate the insert-after heading", () => {
+  const stage = (documentWriteback) => ({
+    enabled: true, trigger: { fieldId: "fld_status", fieldName: "流程", ...TRIGGERS.initial },
+    videoSource: { kind: "docx_section", anchorText: "录屏" }, reviewSource: { kind: "docx_section", anchorText: "意见" },
+    audio: { mode: "video_original" }, nameSuffix: "_初稿", documentWriteback,
+  });
+  const off = { ...stage(undefined), enabled: false, trigger: { fieldId: "fld_status", fieldName: "流程", optionId: null, value: null } };
+  delete off.documentWriteback;
+  const bridgeStage = (documentWriteback) => validateBridgeSubject({
+    subjectKey: SUBJECT, baseToken: "bas_writeback", tableId: "tbl_civics", tableName: "道法", lifecycle: "enabled", configVersion: 1,
+    statusField: { fieldId: "fld_status", fieldName: "流程" }, documentField: { fieldId: "fld_document", fieldName: "素材文档" },
+    namingField: { fieldId: "fld_name", fieldName: "命名" },
+    stages: { initial: stage(documentWriteback), first_review: off, final_review: off },
+    packageRoute: { routeMode: "fixed", packageAlias: EDIT },
+  }).stages.initial;
+  assert.deepEqual(bridgeStage({ anchorText: "视频初审", insertAfterText: "录屏" }).documentWriteback,
+    { anchorText: "视频初审", insertAfterText: "录屏" });
+  for (const bad of [{ anchorText: "视频初审", insertAfterText: "" }, { anchorText: "视频初审", insertAfterText: "视频初审" },
+    { anchorText: "视频初审", insertAfterText: "长".repeat(513) }]) {
+    assert.throws(() => bridgeStage(bad), JSON.stringify(bad));
+  }
+
+  const manifest = (document) => ({
+    binding: { task_id: "t1", run_id: "r1", subject_key: SUBJECT, config_version: 1, stage_id: "initial", event_id: "e1" },
+    document: { field_id: "fld_document", url: "https://example.feishu.cn/docx/doc1", ...document },
+    sources: { video: { kind: "docx_section", anchor_text: "录屏" }, review: { kind: "docx_section", anchor_text: "意见" }, audio: { mode: "video_original" } },
+  });
+  const editTemplate = { workflowTemplate: { id: "document_edit_zip", version: 1 } };
+  const edit = normalizeSourceManifest(manifest({ writeback_anchor_text: "视频初审", writeback_insert_after_text: "录屏" }), editTemplate);
+  assert.equal(edit.document.writeback_insert_after_text, "录屏");
+  assert.throws(() => normalizeSourceManifest(manifest({ writeback_insert_after_text: "录屏" }), editTemplate));
+  assert.throws(() => normalizeSourceManifest(manifest({ writeback_anchor_text: "视频初审", writeback_insert_after_text: "" }), editTemplate));
+  assert.throws(() => normalizeSourceManifest(
+    manifest({ writeback_anchor_text: "视频初审", writeback_insert_after_text: "录屏" }),
+    { workflowTemplate: { id: "document_draft_zip", version: 1 } },
+  ), { code: "SOURCE_MANIFEST_FIELD_UNSUPPORTED" });
 });

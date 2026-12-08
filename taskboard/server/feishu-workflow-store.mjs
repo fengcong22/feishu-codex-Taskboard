@@ -91,6 +91,8 @@ function assertPackageOptionsForTemplate(subject, template, { activation = false
 }
 
 export const DOCUMENT_WRITEBACK_INPUT = "document_writeback_anchor";
+/** The package can create a missing heading after a named one (documentWriteback.insertAfterText). */
+export const DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT = "document_writeback_insert_after";
 const STAGE_LABELS = { initial: "初稿", first_review: "初审修改", final_review: "终审修改" };
 
 /**
@@ -99,10 +101,16 @@ const STAGE_LABELS = { initial: "初稿", first_review: "初审修改", final_re
  * stage before an enabled revision (its comments are read there); a package that does not declare
  * it must get none, so its manifest never carries a field it would refuse.
  */
-function assertDocumentWritebackForActivation(subject, template, supported) {
+function assertDocumentWritebackForActivation(subject, template, supported, insertAfterSupported = false) {
   if (!isEditPackageTemplate(template) || !isPhasedSubject(subject)) return;
   const stages = subject.stages ?? {};
   const anchor = (stageId) => stages[stageId]?.documentWriteback?.anchorText ?? null;
+  const insertAfter = STAGE_IDS.find((stageId) => stages[stageId]?.documentWriteback?.insertAfterText);
+  if (insertAfter && !(supported && insertAfterSupported)) {
+    throw new ApiError(409, "DOCUMENT_WRITEBACK_INSERT_AFTER_UNSUPPORTED",
+      "当前剪辑包版本不支持指定新建标题插在哪个目录下方",
+      { path: `stages.${insertAfter}.documentWriteback.insertAfterText` });
+  }
   if (!supported) {
     const named = STAGE_IDS.find((stageId) => anchor(stageId));
     if (named) {
@@ -1518,10 +1526,16 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
   const db = database.database;
   /** The registered package's workflow template, or null when the alias is unknown here. */
   /** Whether the registered package declares it writes the review document under a named heading. */
-  async function documentWritebackSupported(alias) {
-    if (typeof packageInputs !== "function" || typeof alias !== "string" || !alias.trim()) return false;
+  async function documentWritebackSupport(alias) {
+    if (typeof packageInputs !== "function" || typeof alias !== "string" || !alias.trim()) {
+      return { supported: false, insertAfterSupported: false };
+    }
     const inputs = await packageInputs(alias);
-    return Array.isArray(inputs) && inputs.includes(DOCUMENT_WRITEBACK_INPUT);
+    const list = Array.isArray(inputs) ? inputs : [];
+    return {
+      supported: list.includes(DOCUMENT_WRITEBACK_INPUT),
+      insertAfterSupported: list.includes(DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT),
+    };
   }
   async function templateForAlias(alias) {
     if (typeof packageWorkflowTemplate !== "function" || typeof alias !== "string" || !alias.trim()) return null;
@@ -2709,7 +2723,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
     if (profile) checkProfileRevision(profile, profileRequest.expectedRevision, { requireSaved: true });
     const currentConfig = profile ? profileSubject(currentSubject, profile.config, profileRequest.packageAlias) : currentSubject;
     let activationTemplate = null;
-    let writebackSupported = false;
+    let writebackSupport = { supported: false, insertAfterSupported: false };
     // The package-declared ZIP directory frozen into this activation, if any.
     let packageSourceDirectory = null;
     if (lifecycle === "enabled") {
@@ -2721,8 +2735,9 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
       }
       activationTemplate = await templateForAlias(currentConfig.packageRoute.packageAlias);
       assertPackageOptionsForTemplate(currentConfig, activationTemplate, { activation: true });
-      writebackSupported = await documentWritebackSupported(currentConfig.packageRoute.packageAlias);
-      assertDocumentWritebackForActivation(currentConfig, activationTemplate, writebackSupported);
+      writebackSupport = await documentWritebackSupport(currentConfig.packageRoute.packageAlias);
+      assertDocumentWritebackForActivation(currentConfig, activationTemplate,
+        writebackSupport.supported, writebackSupport.insertAfterSupported);
       assertStrictPhasedAttachments(currentConfig);
       assertPhasedNamingField(currentConfig);
       assertTriggerMetadata(currentConfig);
@@ -2786,7 +2801,8 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         : validateLifecycleSnapshot(lifecycleCandidate);
       if (lifecycle === "enabled") {
         assertPackageOptionsForTemplate(next, activationTemplate, { activation: true });
-        assertDocumentWritebackForActivation(next, activationTemplate, writebackSupported);
+        assertDocumentWritebackForActivation(next, activationTemplate,
+          writebackSupport.supported, writebackSupport.insertAfterSupported);
         assertDeliveryConfiguration(next, "activation");
       }
       if (typeof syncSubject === "function") {

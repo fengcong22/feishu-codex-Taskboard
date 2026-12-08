@@ -43,7 +43,7 @@ register(["AUTOCUT_RUN_TIMEOUT"], "本次剪辑超过了执行时限。", ["查�
 register(["AUTOCUT_RUN_INTERRUPTED"], "本次剪辑被中断。", ["检查是否停止了任务、退出或重启了本机服务。"]);
 register(["document_link_missing", "document_link_ambiguous"], "没有取得唯一有效的文档链接。", ["检查学科配置的文档字段，以及 PMO 当前记录是否提供了一个有效的剪辑文档链接。"]);
 register(["docx_anchor_missing", "docx_anchor_ambiguous"], "未找到剪辑包要求的文档章节，或同名章节不止一个。", ["检查剪辑文档是否包含包要求的录屏目录、素材或意见章节，以及学科中的章节配置是否匹配。"]);
-register(["feishu_write_anchor_missing", "feishu_write_anchor_ambiguous"], "审核文档里找不到学科配置的“成片回写目录标题”，或同名标题不止一个，成片没有写入文档。", ["在审核文档里加上这个标题（只保留一个），或在学科配置“素材与阶段”里改成文档已有的标题后重新启用，再重试。"]);
+register(["feishu_write_anchor_missing", "feishu_write_anchor_ambiguous"], "审核文档里“成片回写目录标题”有多个同名，或新建该标题时参照的目录（“新建时插在哪个目录下方”、上一阶段回写标题或原片章节）找不到或不止一个，成片没有写入文档。", ["让审核文档里的回写标题和参照目录各只保留一个；或在学科配置“素材与阶段”里把“新建时插在哪个目录下方”改成文档已有的标题后重新启用，再重试。"]);
 register(["source_pair_asr_integrity"], "源音频或语音对齐数据未通过完整性校验，剪辑已停止。", ["在剪辑包工作区查看本次 job_state.json 的 source_asr 错误，核对音频时间戳、音频覆盖范围及语音对齐结果。", "由剪辑包维护者区分素材缺失、时间戳精度问题和对齐结果异常；修复后保留音频完整性校验。"], "修复素材或剪辑包后再重试；输入和包未改变时，重复点击重试通常仍会受阻。");
 register(["naming_value_missing", "naming_value_not_unique"], "命名字段为空或无法确定唯一名称。", ["检查 PMO 命名字段的文本或公式结果，并核对学科配置选择的命名字段。"]);
 register(["FEISHU_BRIDGE_UNAVAILABLE", "FEISHU_BRIDGE_CONTEXT_FAILED"], "无法通过 Bridge 读取本次任务所需记录。", ["检查本机 Bridge 服务、飞书连接状态，以及应用对该多维表格的访问权限。"]);
