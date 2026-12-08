@@ -46,6 +46,8 @@ function sourceFolderText(value) {
   return "";
 }
 
+const DOCUMENT_LINK_HINTS = new Set(["from", "pre_pathname", "create_from", "renamingWikiNode"]);
+
 function collectDocumentLinks(value, result = []) {
   if (typeof value === "string") {
     const trimmed = value.trim();
@@ -56,12 +58,14 @@ function collectDocumentLinks(value, result = []) {
         const rawQuery = url.search.slice(1);
         const navigationHints = [...url.searchParams];
         const hasNoQuery = url.search === "" && !trimmed.includes("?");
-        // Feishu copy/open links may carry inert attribution/navigation hints.
-        // Strip only these known hints; the manifest still receives a bare URL.
+        // Feishu copy/open links may carry inert attribution/navigation hints
+        // (a Wiki page copied and renamed in place adds create_from and
+        // renamingWikiNode). Strip only these known hints; the manifest still
+        // receives a bare URL.
         const hasOnlyNavigationHints = navigationHints.length > 0
           && rawQuery.split("&").every((segment) => segment !== "")
           && !/[\u0000-\u001f\u007f-\u009f]/u.test(decodeURIComponent(rawQuery))
-          && navigationHints.every(([name, value]) => (name === "pre_pathname" || name === "from") && value !== "")
+          && navigationHints.every(([name, value]) => DOCUMENT_LINK_HINTS.has(name) && value !== "")
           && new Set(navigationHints.map(([name]) => name)).size === navigationHints.length;
         if (url.toString() === trimmed && url.protocol === "https:"
           && (host === "feishu.cn" || host.endsWith(".feishu.cn"))
