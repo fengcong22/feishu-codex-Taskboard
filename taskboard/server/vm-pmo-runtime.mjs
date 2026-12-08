@@ -16,7 +16,7 @@ import { readVmPmoRunReview } from "./vm-pmo-run-review.mjs";
 import { readVmPmoAiTranscript } from "./vm-pmo-ai-transcript.mjs";
 import { validateVmPmoInput, validateVmPmoInputSnapshot, validateVmPmoPlan, validateVmPmoRender, VM_PMO_QA_RESULT,
   VM_PMO_QA_REVIEW_RESULT } from "./vm-pmo-result-validator.mjs";
-import { archiveVmPmoQa } from "./vm-pmo-qa-archive.mjs";
+import { archiveVmPmoQa, vmPmoBlockedQaCode } from "./vm-pmo-qa-archive.mjs";
 import { createVmMp4DeliveryService } from "./vm-mp4-delivery.mjs";
 import { createVmStageWriteback, parseVmWritebackIdempotencyKey, VM_AI_NOTES_MAX_LENGTH } from "./vm-stage-writeback.mjs";
 import { createVmWritebackStore } from "./vm-writeback-store.mjs";
@@ -34,6 +34,8 @@ const EVENT_ID = /^[A-Za-z0-9][A-Za-z0-9_:-]{0,511}$/u;
 const HASH = /^[a-f0-9]{64}$/u;
 const TERMINAL = new Set(["completed","blocked","needs_attention"]);
 const MAX_PLAN_ATTEMPTS = 3;
+// The package's QA receipt code when it could not transcribe the MP4 (ASR unavailable).
+const QA_ASR_UNAVAILABLE = "WORD_ALIGNMENT_UNRESOLVED";
 const AI_INTENT_BLOCKS = ["AI_INTENT_TIMEOUT","AI_INTENT_MISSING","AI_INTENT_FAILED","AI_PROVIDER_FAILED","AI_TOOLS_UNAVAILABLE"];
 // Setup problems (provider refusal, FFmpeg not runnable in the sandbox) share the larger rerun cap.
 const AI_SETUP_BLOCKS = new Set(["AI_PROVIDER_FAILED","AI_TOOLS_UNAVAILABLE"]);
@@ -364,6 +366,8 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
   const readCurrentRecord = createVmRegistrationRecordReader(localAdapter);
 
   async function notifyAttention({run}) {
+    // A stopped run is no longer editing; the card must not keep showing it as running.
+    try {services?.taskStopped(run);} catch {/* The status is cosmetic; the stop itself stands. */}
     // The AI's own explanation of a block goes to the record's notes field, when one is configured.
     if (services) void services.enqueueAiNotes(run).catch(() => {});
     const task = database.getTask(run.taskId), origin = database.getFeishuTaskOrigin(run.taskId);
@@ -786,8 +790,9 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
       await writebackStore.enqueueWritebackIntent(await planWriteback(run.runId,moment,slot));
       void writebackWorker.wake().catch(() => {});
     }
-    function taskStatus(run,status) {
-      trustedRun(run.runId);
+    // A stop needs no start evidence: a timed-out render retry clears it while the task still shows running.
+    function taskStatus(run,status,{requireStarted = true} = {}) {
+      trustedRun(run.runId,{requireStarted});
       const task = database.getTask(run.taskId);
       if (task.status === status || !["todo","in_progress"].includes(task.status)) return;
       const updated = database.updateTask(task.id,task.version,{status},undefined,undefined,ACTOR);
@@ -969,6 +974,11 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
         const rendered = await validateVmPmoRender({...options,ffprobePath,ffmpegPath,expectedBound:bound,qa:"skip"});
         if (rendered.status !== "rendered" || rendered.planSha256 !== run.planSha256)
           throw fail("VM_PMO_RETRY_RENDER_CHANGED");
+        // A QA that never ran is only rerun when its speech recognition was unavailable;
+        // any other blocked QA keeps its stop.
+        if (run.errorCode === "VM_PMO_QA_BLOCKED"
+          && await vmPmoBlockedQaCode(bound.context,run.planSha256) !== QA_ASR_UNAVAILABLE)
+          throw fail("VM_PMO_RETRY_NOT_ALLOWED");
         await archiveVmPmoQa(bound.context);
       },
       registerArtifact: async ({run,prepared,result}) => {
@@ -998,6 +1008,8 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
       onDownloadFailed: async ({run,slot}) => enqueueWriteback(run,"download_failed",slot),
     });
     services = {orchestrator,delivery,finalArchive,writebackStore,writebackWorker,metadata,enqueueWriteback,enqueueAiNotes,latestStageOrigin,
+      // Only a task the run itself marked running goes back; a queued or reviewed task is left alone.
+      taskStopped: run => {if (database.getTask(run.taskId)?.status === "in_progress") taskStatus(run,"todo",{requireStarted:false});},
       registration: createVmTaskRegistration({database,getPackage,getActiveSubject,readCurrentRecord,
         resolveReviewParent,reviewImagesSupported,resolveReviewSource,
         prepareCommit: async ({subject,packageRecord,origin}) => {
@@ -1106,9 +1118,10 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
       && Boolean(run.planStartedAt && run.prepared && run.acquisition)
       && !run.stepTimeoutRetryHistory?.length && !run.renderResult && !run.artifactId
       && !run.deliveredFileToken && !run.completedAt;
-    // An older Taskboard or package misjudged the QA of a rendered MP4: rerun only QA, once.
+    // An older Taskboard or package misjudged the QA of a rendered MP4, or QA could not run its
+    // speech recognition: rerun only QA, once. archiveQa refuses any other QA stop.
     const canRetryQa = (run.state === "needs_attention" && run.errorCode === "QA_REPORT_INVALID"
-        || run.state === "blocked" && run.errorCode === "VM_PMO_QA_FAILED")
+        || run.state === "blocked" && ["VM_PMO_QA_FAILED","VM_PMO_QA_BLOCKED"].includes(run.errorCode))
       && Boolean(run.runnerStartedAt && run.planSha256 && run.prepared && run.acquisition)
       && !run.qaRetryHistory?.length && !run.qaReviewRetryHistory?.length && !run.renderResult && !run.artifactId
       && !run.deliveredFileToken && !run.completedAt;

@@ -22,7 +22,8 @@ const PAYLOAD_KEYS = new Set(["binding", "approvalStatus", "acquisition", "prepa
   "stepTimeoutRetryHistory", "qaRetryHistory", "qaRetryStartedAt", "qaReviewRetryHistory", "qaReviewStartedAt"]);
 // QA stops a human may rerun once on the same rendered MP4: a report an older Taskboard could not
 // read, or a check an older package judged wrongly. Render and plan are never repeated.
-const QA_RETRY_CODES = ["QA_REPORT_INVALID", "VM_PMO_QA_FAILED"];
+// VM_PMO_QA_BLOCKED is only reopened when QA could not transcribe the MP4 (see the runtime's archiveQa).
+const QA_RETRY_CODES = ["QA_REPORT_INVALID", "VM_PMO_QA_FAILED", "VM_PMO_QA_BLOCKED"];
 const CODE = /^[A-Z][A-Z0-9_]{1,100}$/u;
 const EVENT = /^[A-Za-z0-9][A-Za-z0-9_:-]{0,511}$/u;
 const APPROVAL_REF = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
@@ -682,7 +683,7 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
     const row = db.prepare("SELECT * FROM vm_pmo_runs WHERE run_id = ?").get(runId);
     const run = fromRow(row);
     if (!run || !(run.state === "needs_attention" && run.errorCode === "QA_REPORT_INVALID"
-        || run.state === "blocked" && run.errorCode === "VM_PMO_QA_FAILED")
+        || run.state === "blocked" && ["VM_PMO_QA_FAILED", "VM_PMO_QA_BLOCKED"].includes(run.errorCode))
       || !run.runnerStartedAt || !run.planSha256 || !run.prepared || !run.acquisition
       || run.renderResult || run.artifactId || run.deliveredFileToken || run.completedAt
       || run.renderRetryLaunchAt && !run.renderRetryStartedAt)
