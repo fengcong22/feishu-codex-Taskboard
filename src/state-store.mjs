@@ -935,12 +935,71 @@ function stateObject() {
   return Object.create(null);
 }
 
+/**
+ * Health-only queue counts. They are stored next to the state file's identity
+ * so `/health` never has to parse a multi-megabyte state file just to report
+ * the queue depth.
+ */
+function emptyQueueStats() {
+  return {
+    pending: 0,
+    processing: 0,
+    retryWait: 0,
+    deadLetter: 0,
+    deadLetterAcknowledged: 0,
+  };
+}
+
+function summarizeQueue(state) {
+  const stats = emptyQueueStats();
+  for (const record of Object.values(state)) {
+    if (record.deliveryState === "pending") stats.pending += 1;
+    else if (record.deliveryState === "processing") stats.processing += 1;
+    else if (record.deliveryState === "retry_wait") stats.retryWait += 1;
+    else if (record.deliveryState === "dead_letter") {
+      // An acknowledged dead letter stays in the state file so `event_id`
+      // dedupe keeps working; it only stops counting as an open problem.
+      if (Number.isFinite(record.deadLetterAcknowledgedAt)) stats.deadLetterAcknowledged += 1;
+      else stats.deadLetter += 1;
+    }
+  }
+  return stats;
+}
+
 export class JsonStateStore {
   #filename;
   #writeQueue = Promise.resolve();
+  #queueStats = null;
+  #queueStatsSignature = null;
 
   constructor(filename) {
     this.#filename = filename;
+  }
+
+  /**
+   * Identity of the current state file, used only to decide whether the
+   * in-memory queue counts still describe it. A missing file has a stable
+   * signature; any other stat failure yields null so the caller falls back to
+   * the locked, fully validated read (which reports the real error).
+   */
+  async #stateSignature() {
+    try {
+      const info = await lstat(this.#filename, { bigint: true });
+      const kind = info.isFile() ? "file" : info.isSymbolicLink() ? "link" : "other";
+      return `${kind}:${info.mtimeNs}:${info.size}:${info.ino}`;
+    } catch (error) {
+      if (error?.code === "ENOENT") return "missing";
+      return null;
+    }
+  }
+
+  /**
+   * Remember the counts that exactly describe the state most recently read or
+   * written by this instance. Callers hold the inter-process state lock.
+   */
+  async #rememberQueueStats(state) {
+    this.#queueStats = summarizeQueue(state);
+    this.#queueStatsSignature = await this.#stateSignature();
   }
 
   async #read(now = Date.now()) {
@@ -1065,6 +1124,10 @@ export class JsonStateStore {
         const currentNow = typeof clock === "function" ? clock() : readNow;
         const value = await operation(state, currentNow);
         await this.#writeState(state);
+        // Every write already holds the lock and has the full normalized state
+        // in memory, so refresh the health counters here instead of making
+        // `/health` pay for a second full read.
+        await this.#rememberQueueStats(state);
         return value;
       });
     });
@@ -1310,28 +1373,24 @@ export class JsonStateStore {
     }, now, clock);
   }
 
+  /**
+   * Queue depth for `/health`. Counts are refreshed by every state write, so a
+   * poll only reads the state file when this instance has no tally yet (first
+   * read after start) or the file's identity changed since that tally. Any
+   * real read still happens under the state lock and the same validation as
+   * every other state operation.
+   */
   async getQueueStats() {
+    if (this.#queueStats !== null) {
+      const signature = await this.#stateSignature();
+      if (signature !== null && signature === this.#queueStatsSignature) {
+        return { ...this.#queueStats };
+      }
+    }
     return this.#withFileLock(async () => {
       const state = await this.#read();
-      const stats = {
-        pending: 0,
-        processing: 0,
-        retryWait: 0,
-        deadLetter: 0,
-        deadLetterAcknowledged: 0,
-      };
-      for (const record of Object.values(state)) {
-        if (record.deliveryState === "pending") stats.pending += 1;
-        else if (record.deliveryState === "processing") stats.processing += 1;
-        else if (record.deliveryState === "retry_wait") stats.retryWait += 1;
-        else if (record.deliveryState === "dead_letter") {
-          // An acknowledged dead letter stays in the state file so `event_id`
-          // dedupe keeps working; it only stops counting as an open problem.
-          if (Number.isFinite(record.deadLetterAcknowledgedAt)) stats.deadLetterAcknowledged += 1;
-          else stats.deadLetter += 1;
-        }
-      }
-      return stats;
+      await this.#rememberQueueStats(state);
+      return { ...this.#queueStats };
     });
   }
 

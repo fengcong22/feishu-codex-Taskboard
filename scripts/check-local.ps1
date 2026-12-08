@@ -72,9 +72,9 @@ try {
   throw 'Local config validation returned an unreadable result.'
 }
 
-function Get-JsonEndpoint([string]$Name, [string]$Url) {
+function Get-JsonEndpoint([string]$Name, [string]$Url, [int]$TimeoutSec = 3) {
   try {
-    $value = Invoke-RestMethod -Method Get -Uri $Url -TimeoutSec 3
+    $value = Invoke-RestMethod -Method Get -Uri $Url -TimeoutSec $TimeoutSec
   } catch {
     throw "$Name is unavailable at $Url."
   }
@@ -83,7 +83,10 @@ function Get-JsonEndpoint([string]$Name, [string]$Url) {
 }
 
 $taskboard = Get-JsonEndpoint 'Taskboard' $taskboardUrl
-$bridge = Get-JsonEndpoint 'Bridge' $bridgeUrl
+# The first Bridge health read after a restart (and after an external state
+# change) still does one full validated read of the state file, which grows with
+# retained delivery records; allow the same 10 s budget as the state lock.
+$bridge = Get-JsonEndpoint 'Bridge' $bridgeUrl 10
 if ($bridge.ok -ne $true) { throw 'Bridge health check returned ok=false.' }
 
 $listenerState = if ($bridge.feishuListener -and $bridge.feishuListener.state) {
