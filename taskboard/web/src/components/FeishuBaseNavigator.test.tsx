@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { FeishuBaseNavigator } from "./FeishuBaseNavigator";
+import { FeishuBaseNavigator, SUBSCRIPTION_RATE_LIMIT_RETRY_DELAYS_MS } from "./FeishuBaseNavigator";
 import {
+  ApiError,
   getFeishuBaseSubscription,
   subscribeFeishuBase,
   unsubscribeFeishuBase,
@@ -10,7 +11,8 @@ import {
 import { TaskboardLanguageProvider } from "../i18n";
 import type { FeishuBaseCatalog } from "../types";
 
-vi.mock("../api", () => ({
+vi.mock("../api", async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import("../api")>()).ApiError,
   getFeishuBaseSubscription: vi.fn(),
   subscribeFeishuBase: vi.fn(),
   unsubscribeFeishuBase: vi.fn(),
@@ -172,6 +174,78 @@ describe("FeishuBaseNavigator subscriptions", () => {
     renderNavigator();
     await waitFor(() => expect(screen.getByText("事件未订阅")).toBeTruthy());
     expect(subscribeFeishuBase).not.toHaveBeenCalled();
+  });
+
+  it("keeps the badge pending on a rate limit and retries automatically with backoff", async () => {
+    vi.useFakeTimers();
+    try {
+      const rateLimited = () => new ApiError(429, {
+        error: { code: "FEISHU_SUBSCRIPTION_RATE_LIMITED", message: "飞书订阅状态查询过于频繁，请稍后自动重试" },
+      });
+      vi.mocked(getFeishuBaseSubscription)
+        .mockRejectedValueOnce(rateLimited())
+        .mockRejectedValueOnce(rateLimited())
+        .mockResolvedValueOnce({ subscribed: true });
+      renderNavigator();
+      await act(async () => {});
+      expect(screen.getByText("稍后重试")).toBeTruthy();
+      expect(screen.queryByText("读取失败")).toBeNull();
+      expect(getFeishuBaseSubscription).toHaveBeenCalledTimes(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(SUBSCRIPTION_RATE_LIMIT_RETRY_DELAYS_MS[0] - 1); });
+      expect(getFeishuBaseSubscription).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(getFeishuBaseSubscription).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("稍后重试")).toBeTruthy();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(SUBSCRIPTION_RATE_LIMIT_RETRY_DELAYS_MS[1]); });
+      expect(getFeishuBaseSubscription).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("事件已订阅")).toBeTruthy();
+      expect(subscribeFeishuBase).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the last known state when a refresh is rate limited and reports failure only after retries run out", async () => {
+    vi.useFakeTimers();
+    try {
+      const rateLimited = new ApiError(429, { error: { code: "FEISHU_SUBSCRIPTION_RATE_LIMITED" } });
+      vi.mocked(getFeishuBaseSubscription).mockResolvedValueOnce({ subscribed: true });
+      renderNavigator();
+      await act(async () => {});
+      expect(screen.getByText("事件已订阅")).toBeTruthy();
+
+      vi.mocked(getFeishuBaseSubscription).mockRejectedValue(rateLimited);
+      fireEvent.click(screen.getByRole("button", { name: "管理 订阅测试表" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "刷新订阅状态" }));
+      await act(async () => {});
+      expect(screen.getByText("事件已订阅")).toBeTruthy();
+
+      for (const delay of SUBSCRIPTION_RATE_LIMIT_RETRY_DELAYS_MS) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(delay); });
+      }
+      expect(getFeishuBaseSubscription).toHaveBeenCalledTimes(2 + SUBSCRIPTION_RATE_LIMIT_RETRY_DELAYS_MS.length);
+      expect(screen.getByText("读取失败")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a pending rate-limit retry on unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getFeishuBaseSubscription).mockRejectedValueOnce(
+        new ApiError(429, { error: { code: "FEISHU_SUBSCRIPTION_RATE_LIMITED" } }),
+      );
+      const view = renderNavigator();
+      await act(async () => {});
+      view.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(SUBSCRIPTION_RATE_LIMIT_RETRY_DELAYS_MS[0]); });
+      expect(getFeishuBaseSubscription).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows a failed read and lets the user retry without subscribing", async () => {

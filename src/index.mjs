@@ -74,7 +74,7 @@ const recordWriter = apiClient
   ? createFeishuRecordWriter({ client: apiClient })
   : null;
 const baseSubscriptionClient = apiClient
-  ? createFeishuBaseSubscriptionClient({ client: apiClient })
+  ? createFeishuBaseSubscriptionClient({ client: apiClient, logger: console })
   : null;
 const workflowStore = createWorkflowConfigStore({
   filename: process.env.BRIDGE_WORKFLOW_CONFIG

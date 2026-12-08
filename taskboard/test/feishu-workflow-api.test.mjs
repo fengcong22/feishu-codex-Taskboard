@@ -78,7 +78,7 @@ async function metadataRefreshFixture() {
   };
 }
 
-async function subscriptionFixture() {
+async function subscriptionFixture({ reply = null } = {}) {
   const bridgeSecret = "subscription-bridge-secret";
   const requests = [];
   const bridge = createServer(async (incoming, response) => {
@@ -91,6 +91,11 @@ async function subscriptionFixture() {
       secret: incoming.headers["x-feishu-bridge-secret"],
       body: Buffer.concat(chunks).toString("utf8"),
     });
+    if (reply) {
+      response.writeHead(reply.status, { "content-type": "application/json" });
+      response.end(JSON.stringify(reply.body));
+      return;
+    }
     const subscribed = incoming.method === "POST";
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({ subscription: { subscribed } }));
@@ -142,6 +147,20 @@ test("proxies subscription reads and mutations for configured Bases only", async
     assert.equal(unknown.response.status, 404);
     assert.equal(unknown.body.error.code, "BASE_NOT_FOUND");
     assert.equal(data.requests.length, 3);
+  } finally {
+    await data.close();
+  }
+});
+
+test("passes a Bridge subscription rate limit through as a distinct safe error", async () => {
+  const data = await subscriptionFixture({
+    reply: { status: 429, body: { error: { code: "FEISHU_SUBSCRIPTION_RATE_LIMITED", message: "Bridge request failed" } } },
+  });
+  try {
+    const result = await request(data.baseUrl, "/api/local/feishu/workflow/bases/bas_subscription/subscription");
+    assert.equal(result.response.status, 429);
+    assert.equal(result.body.error.code, "FEISHU_SUBSCRIPTION_RATE_LIMITED");
+    assert.equal(result.body.error.message, "飞书订阅状态查询过于频繁，请稍后自动重试");
   } finally {
     await data.close();
   }
