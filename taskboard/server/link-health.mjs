@@ -12,7 +12,11 @@
  */
 
 const DEFAULT_INTERVAL_MS = 30_000;
-const REQUEST_TIMEOUT_MS = 4_000;
+// `/health` answers from an in-memory tally, but the first read after a restart
+// (or after the state file changed elsewhere) still parses the whole state
+// file under the state lock. Allow the same 10 s budget as that lock so a
+// large state file is not reported as "Bridge down".
+const REQUEST_TIMEOUT_MS = 10_000;
 
 /**
  * @param {object} options

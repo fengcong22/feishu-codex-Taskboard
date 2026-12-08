@@ -1158,6 +1158,50 @@ test("reports queue statistics for non-terminal delivery states", async () => {
   assert.deepEqual(await store.getQueueStats(), { pending: 0, processing: 1, retryWait: 1, deadLetter: 1, deadLetterAcknowledged: 0 });
 });
 
+test("serves queue statistics from memory while another holder keeps the state lock", async () => {
+  const filename = await stateFilename();
+  const store = new JsonStateStore(filename);
+  await store.claimEvent(event("evt_processing"), { ownerId: "one", now: 0, leaseMs: 100 });
+  // The write that claimed the event already refreshed the in-memory tally.
+  assert.deepEqual(await store.getQueueStats(), { pending: 0, processing: 1, retryWait: 0, deadLetter: 0, deadLetterAcknowledged: 0 });
+
+  let release;
+  let entered;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const locked = new Promise((resolve) => { entered = resolve; });
+  const holder = withStateLock(filename, async () => {
+    entered();
+    await gate;
+  });
+  await locked;
+  try {
+    // A health query must not wait for the lock or parse the state file: with
+    // the old implementation this call would block until STATE_LOCK_TIMEOUT.
+    assert.deepEqual(await store.getQueueStats(), { pending: 0, processing: 1, retryWait: 0, deadLetter: 0, deadLetterAcknowledged: 0 });
+  } finally {
+    release();
+    await holder;
+  }
+});
+
+test("refreshes cached queue statistics after another instance writes", async () => {
+  const filename = await stateFilename();
+  const reader = new JsonStateStore(filename);
+  const writer = new JsonStateStore(filename);
+  await writer.claimEvent(event("evt_one"), { ownerId: "one", now: 0, leaseMs: 100 });
+  assert.deepEqual(await reader.getQueueStats(), { pending: 0, processing: 1, retryWait: 0, deadLetter: 0, deadLetterAcknowledged: 0 });
+
+  const claim = await writer.claimEvent(event("evt_two"), { ownerId: "one", now: 0, leaseMs: 100 });
+  await writer.fail("evt_two", { ownerId: "one", token: claim.record.lease.token, error: { code: "DELIVERY_FAILED" }, deadLetter: true, now: 1 });
+  assert.deepEqual(await reader.getQueueStats(), { pending: 0, processing: 1, retryWait: 0, deadLetter: 1, deadLetterAcknowledged: 0 });
+
+  await writeFile(filename, "[]\n");
+  await assert.rejects(
+    () => reader.getQueueStats(),
+    (error) => error?.code === "STATE_FILE_INVALID",
+  );
+});
+
 test("acknowledging a dead letter keeps the record terminal and moves it out of the open count", async () => {
   const filename = await stateFilename();
   const store = new JsonStateStore(filename);
