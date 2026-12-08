@@ -3084,4 +3084,32 @@ describe("document_edit_zip write-back headings", () => {
     saved = vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[1][3] as FeishuSubjectConfig;
     expect(saved.stages!.initial.documentWriteback).toEqual({ anchorText: "三、视频初审" });
   });
+
+  it("lets the initial draft read no review comments when the package declares it", async () => {
+    setup(["document_writeback_anchor", "draft_review_none"]);
+    await screen.findByText("草稿版本 2");
+    selectSubjectSettingsTab("素材与阶段");
+    const kind = screen.getByRole("combobox", { name: "初稿剪辑意见来源类型" }) as HTMLSelectElement;
+    const none = Array.from(kind.options).find((option) => option.value === "none")!;
+    expect(none.textContent).toBe("无");
+    expect(none.disabled).toBe(false);
+    fireEvent.change(kind, { target: { value: "none" } });
+    expect((screen.getByRole("textbox", { name: "初稿剪辑意见目录标题" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText("初稿只按通用粗剪自动剪辑")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "初稿成片回写目录标题" }), { target: { value: "三、视频初审" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+    await screen.findByText("草稿版本 3");
+    const saved = vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[0][3] as FeishuSubjectConfig;
+    expect(saved.stages!.initial.reviewSource).toEqual({ kind: "none" });
+    expect(saved.stages!.first_review.reviewSource).toEqual({ kind: "docx_section", anchorText: "三、视频初审" });
+  });
+
+  it("greys out no review comments for a package that does not declare it", async () => {
+    setup(["document_writeback_anchor"]);
+    await screen.findByText("草稿版本 2");
+    selectSubjectSettingsTab("素材与阶段");
+    const kind = screen.getByRole("combobox", { name: "初稿剪辑意见来源类型" }) as HTMLSelectElement;
+    expect(Array.from(kind.options).find((option) => option.value === "none")!.disabled).toBe(true);
+    expect(screen.queryByRole("combobox", { name: "初审修改剪辑意见来源类型" })).toBeNull();
+  });
 });

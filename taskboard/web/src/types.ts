@@ -578,7 +578,8 @@ export interface FeishuFieldMetadata {
 }
 
 export type FeishuStageId = "initial" | "first_review" | "final_review";
-export type FeishuStageSourceKind = "docx_section" | "base_attachment" | "vm";
+/** "none": a document_edit_zip initial draft that reads no review comments (draft_review_none). */
+export type FeishuStageSourceKind = "docx_section" | "base_attachment" | "vm" | "none";
 export type FeishuStageAudioMode = "video_original" | "replace_original";
 
 export interface FeishuStageSource {

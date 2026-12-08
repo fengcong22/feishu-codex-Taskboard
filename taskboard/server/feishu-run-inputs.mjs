@@ -92,6 +92,20 @@ function sourceToManifest(source, name) {
   throw fail("AUTOCUT_SOURCE_INVALID", `${name}.kind is unsupported`, 409);
 }
 
+/**
+ * An autoedit initial draft may read no review comments (`{ kind: "none" }`, enabled only for a
+ * package declaring draft_review_none); every other template and stage names a real source.
+ */
+function reviewSourceToManifest({ workflowTemplate, stageId, source }) {
+  if (source?.kind === "none") {
+    if (!isEditPackageTemplate(workflowTemplate) || stageId !== "initial") {
+      throw fail("AUTOCUT_SOURCE_INVALID", "reviewSource.kind is unsupported", 409);
+    }
+    return { kind: "none" };
+  }
+  return sourceToManifest(source, "reviewSource");
+}
+
 /** document_edit_zip runs hand the subject's options to the package; other templates never do. */
 function packageOptionsFor(workflowTemplate, subjectVersion) {
   if (!isEditPackageTemplate(workflowTemplate)) return undefined;
@@ -295,7 +309,7 @@ export async function prepareFeishuRunInputs({
     sources: {
       video: await videoSourceFor({ workflowTemplate, subjectVersion, stage, controlledContext,
         origin, taskId, runId, vmAcquisition }),
-      review: sourceToManifest(stage.reviewSource ?? stage.review_source, "reviewSource"),
+      review: reviewSourceToManifest({ workflowTemplate, stageId, source: stage.reviewSource ?? stage.review_source }),
       audio: (() => {
         const audio = stage.audio;
         if (!audio || typeof audio !== "object" || Array.isArray(audio)) throw fail("AUTOCUT_AUDIO_INVALID", "Stage audio configuration is invalid");

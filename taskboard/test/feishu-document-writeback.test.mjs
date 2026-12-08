@@ -15,6 +15,7 @@ const SUBJECT = "bas_writeback:tbl_civics";
 const EDIT = "auto-cut-autoedit";
 const OLD_EDIT = "auto-cut-autoedit-old";
 const INSERT_EDIT = "auto-cut-autoedit-insert";
+const NONE_EDIT = "auto-cut-autoedit-review-none";
 const LITE = "Auto-cut-lite";
 const OPTIONS = { selfEdit: true, defaultSfx: true, bgm: false, preset: "civics-medium" };
 const fields = [
@@ -34,7 +35,7 @@ const TRIGGERS = {
 async function fixture(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "taskboard-writeback-"));
   const zipSource = path.join(directory, "zip-source");
-  const workspaces = Object.fromEntries([EDIT, OLD_EDIT, INSERT_EDIT, LITE].map((alias) => [alias, path.join(directory, alias)]));
+  const workspaces = Object.fromEntries([EDIT, OLD_EDIT, INSERT_EDIT, NONE_EDIT, LITE].map((alias) => [alias, path.join(directory, alias)]));
   await Promise.all([mkdir(zipSource), ...Object.values(workspaces).map((dir) => mkdir(dir))]);
   const editInterface = { workflowTemplate: { id: "document_edit_zip", version: 1 }, artifactKind: "edit_zip", zipOutput: { relativeDirectory: "output" } };
   await writeFile(path.join(workspaces[EDIT], "PACKAGE-MANIFEST.json"), JSON.stringify({
@@ -43,6 +44,10 @@ async function fixture(t) {
   await writeFile(path.join(workspaces[INSERT_EDIT], "PACKAGE-MANIFEST.json"), JSON.stringify({
     embedded_runtime: { version: "0.1.0" },
     interface: { ...editInterface, inputs: ["document_writeback_anchor", "document_writeback_insert_after"] },
+  }));
+  await writeFile(path.join(workspaces[NONE_EDIT], "PACKAGE-MANIFEST.json"), JSON.stringify({
+    embedded_runtime: { version: "0.1.0" },
+    interface: { ...editInterface, inputs: ["document_writeback_anchor", "draft_review_none"] },
   }));
   await writeFile(path.join(workspaces[OLD_EDIT], "PACKAGE-MANIFEST.json"), JSON.stringify({
     embedded_runtime: { version: "0.1.0" }, interface: editInterface,
@@ -57,7 +62,7 @@ async function fixture(t) {
     dataDirectory: directory,
     codexExecutable: process.execPath,
     feishuPackages: { packages: { [EDIT]: record(EDIT, edit), [OLD_EDIT]: record(OLD_EDIT, edit),
-      [INSERT_EDIT]: record(INSERT_EDIT, edit), [LITE]: record(LITE) } },
+      [INSERT_EDIT]: record(INSERT_EDIT, edit), [NONE_EDIT]: record(NONE_EDIT, edit), [LITE]: record(LITE) } },
     feishuWorkflowSync: async (subject) => { synced.push(structuredClone(subject)); return { ok: true }; },
   });
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -78,7 +83,7 @@ async function fixture(t) {
     synced, request,
     getProfile: async (alias) => (await request(profileRoute(alias))).body,
     /** Save `alias`'s profile with the given stages enabled and write-back headings. */
-    async save(alias, { enabled = ["initial"], headings = {} } = {}) {
+    async save(alias, { enabled = ["initial"], headings = {}, reviewSources = {} } = {}) {
       const profile = (await request(profileRoute(alias))).body;
       const config = {
         ...profile.config,
@@ -92,6 +97,7 @@ async function fixture(t) {
             enabled: enabled.includes(stageId),
             artifactTargetPath: path.join(directory, "stage-output"),
             trigger: { fieldId: "fld_status", fieldName: "流程", ...TRIGGERS[stageId] },
+            ...(reviewSources[stageId] === undefined ? {} : { reviewSource: reviewSources[stageId] }),
             ...(headings[stageId] === undefined ? {} : {
               documentWriteback: typeof headings[stageId] === "string" ? { anchorText: headings[stageId] } : headings[stageId],
             }),
@@ -278,4 +284,63 @@ test("Bridge and the source manifest validate the insert-after heading", () => {
     manifest({ writeback_anchor_text: "视频初审", writeback_insert_after_text: "录屏" }),
     { workflowTemplate: { id: "document_draft_zip", version: 1 } },
   ), { code: "SOURCE_MANIFEST_FIELD_UNSUPPORTED" });
+});
+
+test("an initial draft may read no review comments only with a package that declares it", async (t) => {
+  const f = await fixture(t);
+  const none = { initial: { kind: "none" } };
+  const saved = await f.save(NONE_EDIT, { enabled: ["initial", "first_review"], reviewSources: none,
+    headings: { initial: "视频初审", first_review: "视频终审" } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.config.stages.initial.reviewSource, { kind: "none" });
+  // The revision still reads under the draft's write-back heading.
+  assert.deepEqual(saved.body.config.stages.first_review.reviewSource, { kind: "docx_section", anchorText: "视频初审" });
+  const enabled = await f.enable(NONE_EDIT);
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+  assert.deepEqual(f.synced.at(-1).stages.initial.reviewSource, { kind: "none" });
+
+  // Extra keys, and none on a revision stage, are refused outright.
+  for (const reviewSources of [{ initial: { kind: "none", anchorText: "修改意见" } }, { final_review: { kind: "none" } }]) {
+    const result = await f.save(NONE_EDIT, { reviewSources });
+    assert.equal(result.status, 400, JSON.stringify(reviewSources));
+  }
+  // A package without the capability, and Lite, refuse it on save.
+  for (const alias of [EDIT, LITE]) {
+    const refused = await f.save(alias, { reviewSources: none, headings: alias === LITE ? {} : { initial: "视频初审" } });
+    assert.ok([400, 409].includes(refused.status), JSON.stringify(refused.body));
+    assert.equal(refused.body.error.code, "REVIEW_SOURCE_NONE_UNSUPPORTED", JSON.stringify(refused.body));
+  }
+});
+
+test("Bridge and the source manifest accept review none only for an autoedit initial draft", () => {
+  const stage = (reviewSource, overrides = {}) => ({
+    enabled: true, trigger: { fieldId: "fld_status", fieldName: "流程", ...TRIGGERS.initial },
+    videoSource: { kind: "docx_section", anchorText: "录屏" }, reviewSource,
+    audio: { mode: "video_original" }, nameSuffix: "_初稿", ...overrides,
+  });
+  const off = (reviewSource) => stage(reviewSource, { enabled: false, trigger: { fieldId: "fld_status", fieldName: "流程", optionId: null, value: null } });
+  const docx = { kind: "docx_section", anchorText: "意见" };
+  const bridge = (stages) => validateBridgeSubject({
+    subjectKey: SUBJECT, baseToken: "bas_writeback", tableId: "tbl_civics", tableName: "道法", lifecycle: "enabled", configVersion: 1,
+    statusField: { fieldId: "fld_status", fieldName: "流程" }, documentField: { fieldId: "fld_document", fieldName: "素材文档" },
+    namingField: { fieldId: "fld_name", fieldName: "命名" },
+    stages, packageRoute: { routeMode: "fixed", packageAlias: NONE_EDIT },
+  }).stages;
+  assert.deepEqual(bridge({ initial: stage({ kind: "none" }), first_review: off(docx), final_review: off(docx) }).initial.reviewSource,
+    { kind: "none" });
+  assert.throws(() => bridge({ initial: stage({ kind: "none", anchorText: "意见" }), first_review: off(docx), final_review: off(docx) }));
+  assert.throws(() => bridge({ initial: stage(docx), first_review: off({ kind: "none" }), final_review: off(docx) }));
+
+  const manifest = (stageId) => ({
+    binding: { task_id: "t1", run_id: "r1", subject_key: SUBJECT, config_version: 1, stage_id: stageId, event_id: "e1" },
+    document: { field_id: "fld_document", url: "https://example.feishu.cn/docx/doc1" },
+    sources: { video: { kind: "docx_section", anchor_text: "录屏" }, review: { kind: "none" }, audio: { mode: "video_original" } },
+  });
+  const editTemplate = { workflowTemplate: { id: "document_edit_zip", version: 1 } };
+  assert.deepEqual(normalizeSourceManifest(manifest("initial"), editTemplate).sources.review, { kind: "none" });
+  assert.throws(() => normalizeSourceManifest(manifest("first_review"), editTemplate));
+  const extra = manifest("initial");
+  extra.sources.review.anchor_text = "意见";
+  assert.throws(() => normalizeSourceManifest(extra, editTemplate));
+  assert.throws(() => normalizeSourceManifest(manifest("initial"), { workflowTemplate: { id: "document_draft_zip", version: 1 } }));
 });

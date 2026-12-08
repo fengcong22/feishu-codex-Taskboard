@@ -455,6 +455,33 @@ test("document_edit_zip run inputs name the stage's write-back heading; Lite and
   }
 });
 
+test("an autoedit initial draft without review comments writes sources.review none; nothing else may", async () => {
+  const fixtureData = await fixture();
+  try {
+    const read = async (template, { stageId = "initial", reviewSource = { kind: "none" } } = {}) => {
+      const request = input(fixtureData);
+      request.packageSnapshot.workflowTemplate = template;
+      if (template === EDIT_TEMPLATE) request.subjectVersion.packageOptions = PACKAGE_OPTIONS;
+      const stage = { ...request.subjectVersion.stages.initial, reviewSource };
+      request.origin = { ...request.origin, stageId };
+      request.subjectVersion.stages = { [stageId]: stage };
+      const result = await prepareFeishuRunInputs({ ...request, run: { ...request.run, runId: `run-${Math.random().toString(16).slice(2)}` } });
+      return { manifest: JSON.parse(await readFile(result.manifestPath, "utf8")), sha: result.manifestSha256 };
+    };
+    const none = await read(EDIT_TEMPLATE);
+    assert.deepEqual(none.manifest.sources.review, { kind: "none" });
+    assert.equal(none.sha, sourceManifestSha256(none.manifest, { workflowTemplate: EDIT_TEMPLATE }));
+    const docx = await read(EDIT_TEMPLATE, { reviewSource: { kind: "docx_section", anchorText: "修改意见" } });
+    assert.notEqual(docx.sha, none.sha);
+    for (const [template, stageId] of [[{ id: "document_draft_zip", version: 1 }, "initial"], [EDIT_TEMPLATE, "first_review"]]) {
+      await assert.rejects(read(template, { stageId }), (error) => error.code === "AUTOCUT_SOURCE_INVALID");
+    }
+  } finally {
+    await rm(fixtureData.dataDirectory, { recursive: true, force: true });
+    await rm(fixtureData.packageRoot, { recursive: true, force: true });
+  }
+});
+
 test("Lite run inputs never write package options, even if the snapshot carries them", async () => {
   const fixtureData = await fixture();
   try {

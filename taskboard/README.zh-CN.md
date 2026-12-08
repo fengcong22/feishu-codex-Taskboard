@@ -229,6 +229,8 @@ Bridge 用下面的回环接口做生命周期同步：
 
 auto-cut-autoedit（`document_edit_zip`）剪辑包声明 `document_writeback_anchor` 时，「素材与阶段」每个阶段多一个“成片回写目录标题”：本阶段的成片和反馈表写在审核文档的这个标题下，下一阶段从同一标题下读老师意见，所以初审修改、终审修改的“剪辑意见目录标题”变为只读，显示上一阶段的回写标题。启用时已启用阶段及其上一阶段必须填写，各阶段不能相同；文档里没有该标题时，剪辑包按原文字新建（不自动编号），插在参照标题那一节的末尾、与参照标题同级。参照标题依次取：本阶段填的“新建时插在哪个目录下方”；没填时初审修改、终审修改用上一阶段的回写标题，初稿用原片所在章节（原片来源为文档目录时）；初稿原片不在文档里时插在顶级标题的最后、“节点 / 上线”之前。回写标题或参照标题有多个同名时阻断（`feishu_write_anchor_ambiguous`），参照标题找不到时阻断（`feishu_write_anchor_missing`）。剪辑包另声明 `document_writeback_insert_after` 时，每个阶段多一个可选的“新建时插在哪个目录下方”，填文档里已有的标题，只能和本阶段回写标题一起填、不能与它相同、最长 512 字；包没声明时这一栏置灰。剪辑包没有声明 `document_writeback_anchor` 时回写标题一栏置灰，仍按固定的“初审/终审/出片”标题回写。详见 `docs/auto-cut-autoedit-interface.md` 第 6 节。
 
+剪辑包另声明 `draft_review_none` 时，初稿的“剪辑意见来源类型”可以选“无”：审核文档里没有剪辑意见目录的学科，初稿只按通用粗剪自动剪辑，素材清单写 `sources.review: {"kind":"none"}`；选“无”后剪辑意见目录标题置灰、不必填。初审修改、终审修改不能选“无”，Lite 不支持；包没声明时该选项置灰，保存、导入和启用遇到即 `REVIEW_SOURCE_NONE_UNSUPPORTED`。详见 `docs/auto-cut-autoedit-interface.md` 第 7 节。
+
 完整的 Auto-Cut Lite 接口、交付清单和验收矩阵见[统一接口需求文档](docs/auto-cut-lite-interface-requirements.md)。
 
 已启用子表刷新元数据后会生成新的本地草稿，保留上一次已验证的 Bridge 活动快照，直到显式重新启用该草稿。
