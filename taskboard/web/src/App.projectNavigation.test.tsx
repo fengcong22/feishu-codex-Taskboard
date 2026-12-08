@@ -622,7 +622,7 @@ describe("App project navigation", () => {
     await renderFirstSubject();
     fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
 
-    expect(await screen.findByText("Active conversations")).toBeTruthy();
+    expect(await screen.findByText("Nothing needs attention right now")).toBeTruthy();
     expect(await screen.findByText("Link health")).toBeTruthy();
     expect(screen.queryByText("Pipeline funnel")).toBeNull();
   });

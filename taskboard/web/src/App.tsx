@@ -65,6 +65,7 @@ import {
 import { BoardColumn } from "./components/BoardColumn";
 import type { AiChatOpenThreadRequest } from "./components/AiChat";
 import { DashboardView } from "./components/DashboardView";
+import { packageDashboardProjectIds } from "./feishuDashboardScope";
 import { VmOverviewDashboard } from "./components/VmOverviewDashboard";
 import { ArtifactUploadView } from "./components/ArtifactUploadView";
 import {
@@ -896,6 +897,7 @@ export function App() {
   const [localAiChatAvailable, setLocalAiChatAvailable] = useState(false);
   const [aiImportReadyProjectId, setAiImportReadyProjectId] = useState<string | null>(null);
   const [aiThreads, setAiThreads] = useState<AiChatThread[]>([]);
+  const [dashboardAiThreads, setDashboardAiThreads] = useState<AiChatThread[]>([]);
   const [aiOpenThreadRequest, setAiOpenThreadRequest] = useState<AiChatOpenThreadRequest | null>(null);
   const aiOpenThreadRequestSequenceRef = useRef(0);
   const handleAiOpenThreadRequestHandled = useCallback((requestId: number) => {
@@ -911,12 +913,21 @@ export function App() {
       running: boolean;
     } | null>
   >({});
+  const [dashboardCodexThreadProgress, setDashboardCodexThreadProgress] = useState<
+    Record<string, {
+      completed: number | null;
+      total: number | null;
+      running: boolean;
+    } | null>
+  >({});
   const [processingNow, setProcessingNow] = useState(() => Date.now());
   const [recentProjectIds, setRecentProjectIds] = useState(readRecentProjectIds);
   const initialProjectId = query.get("project") ?? recentProjectIds[0] ?? ALL_PROJECTS_ID;
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId);
   const [tasks, setTasks] = useState<Task[]>([]);
+  /** Tasks of every subject that shares the selected package; keyed by the scope it was loaded for. */
+  const [dashboardScopeTasks, setDashboardScopeTasks] = useState<{ key: string; tasks: Task[] } | null>(null);
   const [archivedTasks, setArchivedTasks] = useState<Task[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [hasLoadedTasks, setHasLoadedTasks] = useState(false);
@@ -951,7 +962,6 @@ export function App() {
       console.error(error);
     }
   }, []);
-  const [dashboardSummaryAnimatedProjectId, setDashboardSummaryAnimatedProjectId] = useState<string | null>(null);
   const [ganttZoom, setGanttZoom] = useState<GanttZoom>("week");
   const [ganttHideCompleted, setGanttHideCompleted] = useState(false);
   const [ganttTodayRequest, setGanttTodayRequest] = useState(0);
@@ -1137,10 +1147,6 @@ export function App() {
     setAnnouncementValue(message);
   }, []);
 
-  const markDashboardSummaryAnimationStarted = useCallback((projectId: string) => {
-    setDashboardSummaryAnimatedProjectId(projectId);
-  }, []);
-
   const rememberDeviceWorkspacePath = useCallback((projectId: string, workspacePath: string) => {
     if (projectId === GLOBAL_PROJECT_ID) return;
     const normalizedPath = workspacePath.trim();
@@ -1217,6 +1223,60 @@ export function App() {
     [deviceWorkspacePaths, hostContext, projectCodexIdentities, projects, selectedProject?.id],
   );
   const isAllProjects = selectedProjectId === ALL_PROJECTS_ID;
+  // The package dashboard aggregates every subject that runs the same package,
+  // so blockers and running runs from other subjects show up on it too.
+  const dashboardPackageProjectIds = useMemo(() => (
+    !isSelectedFeishuProject || boardView !== "dashboard"
+      ? null
+      : packageDashboardProjectIds(
+          feishuCatalog.flatMap((base) => base.subjects),
+          selectedFeishuSubject,
+          selectedProjectId,
+        )
+  ), [boardView, feishuCatalog, isSelectedFeishuProject, selectedFeishuSubject, selectedProjectId]);
+  const dashboardPackageProjectIdsKey = (dashboardPackageProjectIds ?? []).join(",");
+  const feishuSubjectLabels = useMemo(() => Object.fromEntries(
+    feishuCatalog
+      .flatMap((base) => base.subjects)
+      .map((subject) => [subject.subjectKey, subject.tableName || subject.baseName]),
+  ), [feishuCatalog]);
+  useEffect(() => {
+    if (!dashboardPackageProjectIds || dashboardPackageProjectIds.length <= 1) {
+      setDashboardScopeTasks(null);
+      return undefined;
+    }
+    let disposed = false;
+    const controller = new AbortController();
+    const load = async () => {
+      if (document.hidden) return;
+      try {
+        const lists = await Promise.all(dashboardPackageProjectIds.map((projectId) => (
+          projectId === selectedProjectId
+            ? Promise.resolve(tasks)
+            : listTasks(projectId, controller.signal)
+        )));
+        if (disposed) return;
+        const byId = new Map<string, Task>();
+        for (const list of lists) {
+          for (const task of list) byId.set(task.id, task);
+        }
+        setDashboardScopeTasks({
+          key: dashboardPackageProjectIdsKey,
+          tasks: sortTasks([...byId.values()]),
+        });
+      } catch (error) {
+        if (disposed || (error instanceof Error && error.name === "AbortError")) return;
+        // Keep the last snapshot; the next tick retries quietly.
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 15_000);
+    return () => {
+      disposed = true;
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [dashboardPackageProjectIdsKey, selectedProjectId, tasks]);
   const isJiraProject = selectedProject?.source === "jira";
   const storedBoardDisplaySettings = projectBoardDisplaySettings[selectedProjectId]
     ?? (isAllProjects
@@ -2015,14 +2075,6 @@ export function App() {
       setBoardView(selectedProjectId === ALL_PROJECTS_ID ? "issues" : readProjectBoardView(selectedProjectId));
     }
   }, [selectedProjectId]);
-
-  useEffect(() => {
-    if (!selectedProjectId) {
-      setDashboardSummaryAnimatedProjectId(null);
-    } else if (boardView !== "dashboard") {
-      setDashboardSummaryAnimatedProjectId(selectedProjectId);
-    }
-  }, [boardView, selectedProjectId]);
 
   useEffect(() => {
     writeTaskFilters(filters);
@@ -3187,6 +3239,83 @@ export function App() {
     .map((task) => task.threadId)
     .filter((threadId): threadId is string => Boolean(threadId)))].sort(), [tasks]);
 
+  // The package dashboard can cover several subjects, so it keeps its own task
+  // list, threads and progress instead of borrowing the selected subject's.
+  const dashboardTaskList = dashboardScopeTasks?.key === dashboardPackageProjectIdsKey
+    ? dashboardScopeTasks.tasks
+    : tasks;
+  const dashboardUsesOwnThreads = isSelectedFeishuProject
+    && boardView === "dashboard"
+    && dashboardScopeTasks?.key === dashboardPackageProjectIdsKey;
+  const dashboardActiveAiThreadIds = useMemo(() => [...new Set(dashboardTaskList
+    .filter((task) => task.status === "in_progress" && !task.threadBinding)
+    .map((task) => task.threadId)
+    .filter((threadId): threadId is string => Boolean(threadId)))].sort(), [dashboardTaskList]);
+  const dashboardActiveAiThreadIdsKey = dashboardActiveAiThreadIds.join(",");
+  useEffect(() => {
+    if (!localAiChatAvailable || !dashboardUsesOwnThreads || dashboardActiveAiThreadIds.length === 0) {
+      setDashboardAiThreads((current) => (current.length === 0 ? current : []));
+      return undefined;
+    }
+    let disposed = false;
+    const controller = new AbortController();
+    const sync = async () => {
+      try {
+        const threadIds = new Set(dashboardActiveAiThreadIds);
+        const threads = (await listAiChatThreads(controller.signal))
+          .filter((thread) => threadIds.has(thread.id));
+        if (!disposed) {
+          setDashboardAiThreads((current) => (
+            JSON.stringify(current) === JSON.stringify(threads) ? current : threads
+          ));
+        }
+      } catch {}
+    };
+    void sync();
+    const timer = window.setInterval(sync, 3_000);
+    return () => {
+      disposed = true;
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [dashboardActiveAiThreadIdsKey, dashboardUsesOwnThreads, localAiChatAvailable]);
+
+  const dashboardTaskCodexThreadIds = useMemo(() => new Map(
+    dashboardAiThreads
+      .filter((thread) => thread.origin.issueId && thread.codexThreadId)
+      .map((thread) => [thread.origin.issueId!, normalizeCodexThreadId(thread.codexThreadId)] as const)
+      .filter((entry): entry is readonly [string, string] => Boolean(entry[1])),
+  ), [dashboardAiThreads]);
+  const dashboardTrackedCodexThreadIds = useMemo(() => [...new Set(dashboardTaskList
+    .filter((task) => task.status === "in_progress")
+    .map((task) => dashboardTaskCodexThreadIds.get(task.id))
+    .filter((threadId): threadId is string => Boolean(threadId))
+  )].sort(), [dashboardTaskCodexThreadIds, dashboardTaskList]);
+  const dashboardTrackedCodexThreadIdsKey = dashboardTrackedCodexThreadIds.join(",");
+  useEffect(() => {
+    if (dashboardTrackedCodexThreadIds.length === 0) {
+      setDashboardCodexThreadProgress({});
+      return undefined;
+    }
+    let disposed = false;
+    const sync = async () => {
+      try {
+        const progress = await getCodexThreadProgress(dashboardTrackedCodexThreadIds);
+        if (!disposed) {
+          setDashboardCodexThreadProgress((current) => (
+            JSON.stringify(current) === JSON.stringify(progress) ? current : progress
+          ));
+        }
+      } catch {}
+    };
+    void sync();
+    const timer = window.setInterval(sync, 2_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [dashboardTrackedCodexThreadIdsKey]);
+
   const taskCodexThreadIds = useMemo(() => new Map(
     aiThreads
       .filter((thread) => thread.origin.issueId && thread.codexThreadId)
@@ -3301,34 +3430,54 @@ export function App() {
     setOtherTasksTab(otherTaskTabs[0]);
   }, [isSelectedFeishuProject, otherTaskTabsKey, otherTasksAvailable, otherTasksTab]);
 
-  const taskPresentations = useMemo(() => Object.fromEntries(tasks.map((task) => {
-    const storageKey = issueReadStorageKey(issueReadMode, task);
-    const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
-    const unread = (task.status === "in_review" || task.status === "blocked")
-      && readActivityKey !== task.activityKey;
-    const runningNativeThreadId = hostContext?.threadRunning
-      ? hostContext.threadId ?? null
-      : null;
-    const taskThreadId = taskCodexThreadIds.get(task.id);
-    return [task.id, taskCardPresentation(
-      task,
-      aiThreads,
-      unread,
-      runningNativeThreadId,
-      hostContext?.threadTodoProgress ?? null,
-      taskThreadId ? codexThreadProgress[taskThreadId] ?? null : undefined,
-    )];
-  })) as Record<string, TaskCardPresentation>, [
-    aiThreads,
-    codexThreadProgress,
+  const buildTaskPresentations = useCallback((
+    list: Task[],
+    threadList: AiChatThread[],
+    progressMap: Record<string, {
+      completed: number | null;
+      total: number | null;
+      running: boolean;
+    } | null>,
+  ) => {
+    const threadIds = new Map(
+      threadList
+        .filter((thread) => thread.origin.issueId && thread.codexThreadId)
+        .map((thread) => [thread.origin.issueId!, normalizeCodexThreadId(thread.codexThreadId)] as const)
+        .filter((entry): entry is readonly [string, string] => Boolean(entry[1])),
+    );
+    return Object.fromEntries(list.map((task) => {
+      const storageKey = issueReadStorageKey(issueReadMode, task);
+      const readActivityKey = readActivityKeys[storageKey] ?? taskboardStorage.getItem(storageKey);
+      const unread = (task.status === "in_review" || task.status === "blocked")
+        && readActivityKey !== task.activityKey;
+      const runningNativeThreadId = hostContext?.threadRunning
+        ? hostContext.threadId ?? null
+        : null;
+      const taskThreadId = threadIds.get(task.id);
+      return [task.id, taskCardPresentation(
+        task,
+        threadList,
+        unread,
+        runningNativeThreadId,
+        hostContext?.threadTodoProgress ?? null,
+        taskThreadId ? progressMap[taskThreadId] ?? null : undefined,
+      )];
+    })) as Record<string, TaskCardPresentation>;
+  }, [
     hostContext?.threadId,
     hostContext?.threadRunning,
     hostContext?.threadTodoProgress,
     issueReadMode,
     readActivityKeys,
-    taskCodexThreadIds,
-    tasks,
   ]);
+  const taskPresentations = useMemo(
+    () => buildTaskPresentations(tasks, aiThreads, codexThreadProgress),
+    [aiThreads, buildTaskPresentations, codexThreadProgress, tasks],
+  );
+  const dashboardPresentations = useMemo(
+    () => buildTaskPresentations(dashboardTaskList, dashboardAiThreads, dashboardCodexThreadProgress),
+    [buildTaskPresentations, dashboardAiThreads, dashboardCodexThreadProgress, dashboardTaskList],
+  );
   const hasRunningTask = useMemo(
     () => Object.values(taskPresentations).some((presentation) => presentation.processing.running),
     [taskPresentations],
@@ -5460,14 +5609,9 @@ export function App() {
           <div className="dashboard-with-vm-overview">
             <DashboardView
               key={selectedProjectId}
-              projectId={selectedProjectId}
-              projectCreatedAt={selectedProject?.createdAt ?? null}
-              isAllProjects={false}
-              tasks={tasks}
-              presentations={taskPresentations}
-              currentUser={currentUser}
-              animateSummary={dashboardSummaryAnimatedProjectId !== selectedProjectId}
-              onSummaryAnimationStart={markDashboardSummaryAnimationStarted}
+              tasks={dashboardTaskList}
+              presentations={dashboardPresentations}
+              subjectLabels={feishuSubjectLabels}
               onOpenTask={openTaskDetail}
               onOpenConversation={openTaskConversation}
             />
@@ -5482,14 +5626,8 @@ export function App() {
         ) : boardView === "dashboard" && (selectedProject || isAllProjects) ? (
           <DashboardView
             key={selectedProjectId}
-            projectId={selectedProjectId}
-            projectCreatedAt={selectedProject?.createdAt ?? null}
-            isAllProjects={isAllProjects}
             tasks={tasks}
             presentations={taskPresentations}
-            currentUser={currentUser}
-            animateSummary={dashboardSummaryAnimatedProjectId !== selectedProjectId}
-            onSummaryAnimationStart={markDashboardSummaryAnimationStarted}
             onOpenTask={openTaskDetail}
             onOpenConversation={openTaskConversation}
           />
