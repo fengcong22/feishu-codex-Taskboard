@@ -23,7 +23,7 @@ Bridge 和 Taskboard 只绑定本机 loopback（`127.0.0.1`），不得改成 LA
 
 旧版校验器将合法的画面/语音同步 cue 误判为 `PLAN_INVALID` 时，仅允许人工通过本机 loopback 接口对同一 `needs_attention/PLAN_INVALID` run 重新校验已经保存的 ready 计划；要求任务版本匹配、原审批仍为 `ready`、获批采集回执和源 SHA 有效，并确认尚无 render 启动、结果或 MP4 证据。校验成功后沿用原 plan/run 继续渲染，不重新规划、识别、申请或下载；失败仍停在原状态，其他 `needs_attention` 不开放此恢复。
 
-v3 成片渲染完成后，若质检因旧版 Taskboard 读不懂报告停在 `needs_attention/QA_REPORT_INVALID`，或因旧版剪辑包误判停在 `blocked/VM_PMO_QA_FAILED`，只允许人工通过本机 loopback 接口 `POST /api/local/tasks/:id/vm-pmo-qa-retry` 对同一份成片重新质检一次；要求任务版本匹配、本次明确授权识别成片音轨与写入新的本机质检文件（`runConsent: {"allowVideoAudioAsr":true,"allowLocalQaOutput":true}`），重新验证原审批仍为 `ready`、获批采集回执和源 SHA 有效，并复核 render 回执与 MP4 仍绑定已保存计划的 SHA，且尚无制品、交付或完成证据。旧质检文件（回执、报告、复核请求、导出帧、AI 复核）先以不覆盖方式移到运行目录外的 `qa-archive/<attempt>-qa-1/` 保留，成片的反向识别结果绑定同一 MP4 原地复用；随后只运行包 `qa`，不重新规划、识别原片、申请、下载或渲染，首次 render 启动证据保留，QA 启动时间单独记录。待启动的重新质检仍受本机自动剪辑开关约束；每轮最多一次，再次失败仍停在原阻断，其他错误不开放此恢复。
+v3 成片渲染完成后，若质检因旧版 Taskboard 读不懂报告停在 `needs_attention/QA_REPORT_INVALID`，或因旧版剪辑包误判停在 `blocked/VM_PMO_QA_FAILED`，或因成片反向语音识别不可用停在 `blocked/VM_PMO_QA_BLOCKED`（仅当本轮 `qa-result.json` 绑定已保存计划且错误码为 `WORD_ALIGNMENT_UNRESOLVED`；QA 因其他原因未能运行时不开放），只允许人工通过本机 loopback 接口 `POST /api/local/tasks/:id/vm-pmo-qa-retry` 对同一份成片重新质检一次；要求任务版本匹配、本次明确授权识别成片音轨与写入新的本机质检文件（`runConsent: {"allowVideoAudioAsr":true,"allowLocalQaOutput":true}`），重新验证原审批仍为 `ready`、获批采集回执和源 SHA 有效，并复核 render 回执与 MP4 仍绑定已保存计划的 SHA，且尚无制品、交付或完成证据。旧质检文件（回执、报告、复核请求、导出帧、AI 复核）先以不覆盖方式移到运行目录外的 `qa-archive/<attempt>-qa-1/` 保留，成片的反向识别结果绑定同一 MP4 原地复用；随后只运行包 `qa`，不重新规划、识别原片、申请、下载或渲染，首次 render 启动证据保留，QA 启动时间单独记录。待启动的重新质检仍受本机自动剪辑开关约束；每轮最多一次，再次失败仍停在原阻断，其他错误不开放此恢复。
 
 历史 task/run 专属审批若仅 `private_endpoints` 与冻结请求不同，只有在 job id 可由原 task/run 重新计算、其余请求字段完全一致、审批为 `ready` 且采集回执和源文件摘要复核通过时，才可迁移绑定到该 job 的请求；此恢复不重新下载。
 

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 
-import { archiveVmPmoQa } from "../server/vm-pmo-qa-archive.mjs";
+import { archiveVmPmoQa, vmPmoBlockedQaCode } from "../server/vm-pmo-qa-archive.mjs";
 
 async function attempt(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vm-qa-archive-"));
@@ -42,4 +42,30 @@ test("an archive is never overwritten and a run with no QA output is refused", a
   for (const name of ["qa-result.json", "qa.json", "qa-review-request.json"]) await rm(path.join(empty.runDir, name));
   await rm(path.join(empty.runDir, "qa-frames"), { recursive: true });
   await assert.rejects(archiveVmPmoQa(empty.context), { code: "VM_PMO_RETRY_NOT_ALLOWED" });
+});
+
+test("a blocked QA receipt yields its code from the attempt or, once moved, from the archive", async (t) => {
+  const { runDir, context } = await attempt(t);
+  const plan = "a".repeat(64);
+  const receipt = (fields) => JSON.stringify({ status: "blocked", plan_sha256: plan, qa_sha256: null,
+    error: { code: "WORD_ALIGNMENT_UNRESOLVED", message: "Required source-bound word timing could not be verified." },
+    ...fields });
+  await writeFile(path.join(runDir, "qa-result.json"), receipt({}));
+  assert.equal(await vmPmoBlockedQaCode(context, plan), "WORD_ALIGNMENT_UNRESOLVED");
+  // Bound to another plan, or a checked receipt, gives nothing to reopen.
+  assert.equal(await vmPmoBlockedQaCode(context, "b".repeat(64)), null);
+  await writeFile(path.join(runDir, "qa-result.json"), receipt({ status: "checked", qa_sha256: plan, error: null }));
+  assert.equal(await vmPmoBlockedQaCode(context, plan), null);
+
+  await writeFile(path.join(runDir, "qa-result.json"), receipt({ plan_sha256: null, error: { code: "RENDER_REQUIRED" } }));
+  await archiveVmPmoQa(context);
+  assert.equal(await vmPmoBlockedQaCode(context, plan), "RENDER_REQUIRED");
+});
+
+test("a missing or unreadable QA receipt has no blocked code", async (t) => {
+  const { runDir, context } = await attempt(t);
+  await rm(path.join(runDir, "qa-result.json"));
+  assert.equal(await vmPmoBlockedQaCode(context, "a".repeat(64)), null);
+  await writeFile(path.join(runDir, "qa-result.json"), "{not json");
+  await assert.rejects(vmPmoBlockedQaCode(context, "a".repeat(64)), { code: "VM_PMO_RETRY_NOT_ALLOWED" });
 });

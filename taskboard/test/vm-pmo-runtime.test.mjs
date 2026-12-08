@@ -343,6 +343,19 @@ test("VM attention notifications await an asynchronous download service and emit
   assert.match(notifications[0].reason, /自动剪辑开关已关闭/u);
 });
 
+test("a run that stops returns its running task to todo so the card no longer shows editing", async t => {
+  const f = await fixture(t);
+  await f.runtime.register(f.body, ACTOR);
+  const taskId = f.runtime.list()[0].taskId;
+  const task = f.database.getTask(taskId);
+  f.database.updateTask(taskId, task.version, { status: "in_progress" }, undefined, undefined, ACTOR);
+  f.setPolicy({ enabled: false, version: 2 });
+  await f.runtime.wake();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.runtime.list()[0].state, "blocked");
+  assert.equal(f.database.getTask(taskId).status, "todo");
+});
+
 test("explicit automatic cancellation notifies its new blocked edge once", async t => {
   const f = await fixture(t);
   const notifications = [];

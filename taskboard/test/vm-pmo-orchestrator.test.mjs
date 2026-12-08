@@ -1128,7 +1128,8 @@ test("a rule mismatch can be replanned from the same input without another downl
 });
 
 test("a QA stop reruns only QA once on the same MP4 and keeps the first render start", async (t) => {
-  for (const [stop, state] of [["QA_REPORT_INVALID", "needs_attention"], ["VM_PMO_QA_FAILED", "blocked"]]) {
+  for (const [stop, state] of [["QA_REPORT_INVALID", "needs_attention"], ["VM_PMO_QA_FAILED", "blocked"],
+    ["VM_PMO_QA_BLOCKED", "blocked"]]) {
     const x = await fixture(t);
     await x.f.register({ taskId: "task_vm" });
     x.setApproval("ready");
@@ -1140,6 +1141,7 @@ test("a QA stop reruns only QA once on the same MP4 and keeps the first render s
       if (mode === "plan") return { status: "ready", planSha256: "d".repeat(64) };
       if (mode === "render") {
         if (stop === "VM_PMO_QA_FAILED") return { status: "failed", errorCode: stop };
+        if (stop === "VM_PMO_QA_BLOCKED") return { status: "blocked", errorCode: stop };
         const error = new Error(stop); error.code = stop; throw error;
       }
       qaRuns += 1;

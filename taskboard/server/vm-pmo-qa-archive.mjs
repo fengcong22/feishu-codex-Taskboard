@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, rename } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rename } from "node:fs/promises";
 import path from "node:path";
 
 import { VM_PMO_QA_BEFORE_REVIEW, VM_PMO_QA_RESULT, VM_PMO_QA_REVIEW_RESULT } from "./vm-pmo-result-validator.mjs";
@@ -28,13 +28,41 @@ function qaFiles(context) {
     path.join(context.run_dir, VM_PMO_QA_BEFORE_REVIEW)];
 }
 
+function archiveTarget(context) {
+  return path.join(path.dirname(context.run_dir), "qa-archive", `${path.basename(context.run_dir)}-qa-1`);
+}
+
+/** The error code a QA receipt recorded when QA stopped before checking anything, or null when the
+ * receipt is missing, checked, or not bound to this plan. The receipt is read where the attempt left
+ * it, or from its archive when an earlier rerun request moved it there before queueing the run. */
+export async function vmPmoBlockedQaCode(context, planSha256) {
+  for (const file of [path.join(context.run_dir, VM_PMO_QA_RESULT), path.join(archiveTarget(context), VM_PMO_QA_RESULT)]) {
+    let text;
+    try {
+      const info = await lstat(file);
+      if (!info.isFile()) throw failure("VM_PMO_RETRY_NOT_ALLOWED");
+      text = await readFile(file, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw failure("VM_PMO_RETRY_NOT_ALLOWED");
+    }
+    let receipt;
+    try { receipt = JSON.parse(text); } catch { throw failure("VM_PMO_RETRY_NOT_ALLOWED"); }
+    if (receipt?.status !== "blocked" || receipt.qa_sha256 !== null
+      || receipt.plan_sha256 !== null && receipt.plan_sha256 !== planSha256
+      || typeof receipt.error?.code !== "string") return null;
+    return receipt.error.code;
+  }
+  return null;
+}
+
 /** Moves one attempt's QA outputs beside the attempt directories, into
  * `<runRoot>/<runId>/qa-archive/<attempt>-qa-1/`. The archive directory is created exclusively, so an
  * earlier archive is never overwritten. A call after a completed move (the run was not queued yet)
  * finds no QA output and an archive that holds the receipt, and succeeds without moving anything. */
 export async function archiveVmPmoQa(context) {
   const root = path.join(path.dirname(context.run_dir), "qa-archive");
-  const target = path.join(root, `${path.basename(context.run_dir)}-qa-1`);
+  const target = archiveTarget(context);
   const files = qaFiles(context);
   const existing = [];
   for (const file of files) if (await present(file)) existing.push(file);
