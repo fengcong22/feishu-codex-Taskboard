@@ -126,6 +126,15 @@ function normalizeSource(value, name, { allowBase = true, allowFolder = false, r
   throw error(`${name}.kind is invalid`);
 }
 
+/** An autoedit initial draft may read no review comments; the stage is checked once bound. */
+function reviewSource(value, { allowNone }) {
+  if (allowNone && value && typeof value === "object" && !Array.isArray(value) && value.kind === "none") {
+    assertAllowed(value, new Set(["kind"]), "sources.review");
+    return { kind: "none" };
+  }
+  return normalizeSource(value, "sources.review", { allowBase: false });
+}
+
 function normalizeBinding(value) {
   const binding = object(value, "binding");
   assertAllowed(binding, new Set(["task_id", "run_id", "subject_key", "config_version", "stage_id", "event_id"]), "binding");
@@ -243,7 +252,7 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
       // Only an autoedit manifest may name a source folder or a VM video; Lite keeps its two kinds.
       video: normalizeSource(sources.video, "sources.video",
         { record, allowFolder: packageOptionsAllowed, allowVm: packageOptionsAllowed }),
-      review: normalizeSource(sources.review, "sources.review", { allowBase: false }),
+      review: reviewSource(sources.review, { allowNone: packageOptionsAllowed }),
       audio: null,
     },
   };
@@ -268,6 +277,9 @@ export function normalizeSourceManifest(value, { workflowTemplate } = {}) {
   if (input.package_options !== undefined) {
     try { normalized.package_options = normalizeManifestPackageOptions(input.package_options); }
     catch (cause) { throw error(`${cause.path ?? "package_options"} is invalid`); }
+  }
+  if (normalized.sources.review.kind === "none" && normalized.binding.stage_id !== "initial") {
+    throw error("sources.review kind 'none' is only valid on the initial stage");
   }
   if (input.initial_trigger !== undefined) {
     // Only the edit template's initial stage may carry the redo/revise trigger

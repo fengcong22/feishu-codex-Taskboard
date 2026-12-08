@@ -81,6 +81,10 @@ function assertPackageOptionsForTemplate(subject, template, { activation = false
     throw new ApiError(400, "DOCUMENT_WRITEBACK_UNSUPPORTED", "只有 document_edit_zip 剪辑包可以设置成片回写目录标题",
       { path: `stages.${writebackStage}.documentWriteback` });
   }
+  if (subject.stages?.initial?.reviewSource?.kind === "none" && !edit) {
+    throw new ApiError(400, "REVIEW_SOURCE_NONE_UNSUPPORTED", "只有 document_edit_zip 剪辑包的初稿可以不读剪辑意见",
+      { path: "stages.initial.reviewSource" });
+  }
   if (activation && edit) {
     if (subject.packageOptions === undefined) {
       throw new ApiError(409, "PACKAGE_OPTIONS_REQUIRED", "请先完成剪辑包选项再启用学科流程", { path: "packageOptions" });
@@ -93,6 +97,20 @@ function assertPackageOptionsForTemplate(subject, template, { activation = false
 export const DOCUMENT_WRITEBACK_INPUT = "document_writeback_anchor";
 /** The package can create a missing heading after a named one (documentWriteback.insertAfterText). */
 export const DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT = "document_writeback_insert_after";
+/** The package can cut an initial draft without review comments (stages.initial.reviewSource none). */
+export const DRAFT_REVIEW_NONE_INPUT = "draft_review_none";
+
+/**
+ * An initial draft without review comments needs a document_edit_zip package that declares it can
+ * cut one; checked on save, import and activation so no snapshot carries a source it would refuse.
+ */
+function assertReviewSourceNoneSupported(subject, template, supported) {
+  if (subject?.stages?.initial?.reviewSource?.kind !== "none") return;
+  if (!isEditPackageTemplate(template) || !supported) {
+    throw new ApiError(409, "REVIEW_SOURCE_NONE_UNSUPPORTED", "当前剪辑包版本不支持初稿不读剪辑意见",
+      { path: "stages.initial.reviewSource" });
+  }
+}
 const STAGE_LABELS = { initial: "初稿", first_review: "初审修改", final_review: "终审修改" };
 
 /**
@@ -1528,13 +1546,14 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
   /** Whether the registered package declares it writes the review document under a named heading. */
   async function documentWritebackSupport(alias) {
     if (typeof packageInputs !== "function" || typeof alias !== "string" || !alias.trim()) {
-      return { supported: false, insertAfterSupported: false };
+      return { supported: false, insertAfterSupported: false, reviewNoneSupported: false };
     }
     const inputs = await packageInputs(alias);
     const list = Array.isArray(inputs) ? inputs : [];
     return {
       supported: list.includes(DOCUMENT_WRITEBACK_INPUT),
       insertAfterSupported: list.includes(DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT),
+      reviewNoneSupported: list.includes(DRAFT_REVIEW_NONE_INPUT),
     };
   }
   async function templateForAlias(alias) {
@@ -2163,11 +2182,18 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
       const configuration = validateShareDocument(value);
       for (const base of configuration.bases) {
         for (const subject of base.subjects) {
-          if (subject.packageOptions === undefined) continue;
+          const reviewNone = subject.stages?.initial?.reviewSource?.kind === "none";
+          if (subject.packageOptions === undefined && !reviewNone) continue;
           const template = await templateForAlias(subject.packageRoute?.packageAlias);
-          try { assertPackageOptionsForTemplate(subject, template); } catch (error) {
+          try {
+            assertPackageOptionsForTemplate(subject, template);
+            if (reviewNone) {
+              const support = await documentWritebackSupport(subject.packageRoute?.packageAlias);
+              assertReviewSourceNoneSupported(subject, template, support.reviewNoneSupported);
+            }
+          } catch (error) {
             throw new ApiError(400, error.code, `${subject.tableName}: ${error.message}`, {
-              path: `bases.${base.baseToken}.subjects.${subject.tableId}.packageOptions`,
+              path: `bases.${base.baseToken}.subjects.${subject.tableId}.${error.details?.path ?? "packageOptions"}`,
             });
           }
         }
@@ -2352,6 +2378,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
     async savePackageWorkflowProfile(subjectKey, packageAlias, { expectedRevision, config }, { workflowTemplate } = {}) {
       const key = parseSubjectKey(subjectKey).subjectKey;
       const template = workflowTemplate ?? await templateForAlias(packageAlias);
+      const profileSupport = await documentWritebackSupport(packageAlias);
       db.exec("BEGIN IMMEDIATE");
       try {
         const subject = rowSubject(getSubject(key));
@@ -2359,6 +2386,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         checkProfileRevision(profile, expectedRevision);
         const next = profileSubject(subject, config, packageAlias, { checkMetadata: true });
         assertPackageOptionsForTemplate(next, template);
+        assertReviewSourceNoneSupported(next, template, profileSupport.reviewNoneSupported);
         assertStrictPhasedAttachments(next, { allowIncompleteBindings: true });
         assertDeliveryConfiguration(next, "draft");
         const saved = writeProfile(subject, packageAlias, packageProfileConfig(next));
@@ -2523,6 +2551,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         if (typeof patchAlias === "string" && patchAlias.trim()) await validatePackageWorkflow(patchAlias);
       }
       const patchTemplate = await templateForAlias(patchAlias);
+      const patchSupport = await documentWritebackSupport(patchAlias);
       const timestamp = now();
       db.exec("BEGIN IMMEDIATE");
       try {
@@ -2583,6 +2612,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         }
         const next = validate(merged, { projectLegacyTrigger: Object.hasOwn(rawChanges, "stages"), allowIncompleteBindings: true });
         assertPackageOptionsForTemplate(next, patchTemplate);
+        assertReviewSourceNoneSupported(next, patchTemplate, patchSupport.reviewNoneSupported);
         assertStrictPhasedAttachments(next, { allowIncompleteBindings: true });
         assertDeliveryConfiguration(next, "draft");
         db.prepare("UPDATE feishu_subjects SET lifecycle='draft', config_version=?, config_json=?, display_enabled=?, updated_at=? WHERE subject_key=?")
@@ -2723,7 +2753,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
     if (profile) checkProfileRevision(profile, profileRequest.expectedRevision, { requireSaved: true });
     const currentConfig = profile ? profileSubject(currentSubject, profile.config, profileRequest.packageAlias) : currentSubject;
     let activationTemplate = null;
-    let writebackSupport = { supported: false, insertAfterSupported: false };
+    let writebackSupport = { supported: false, insertAfterSupported: false, reviewNoneSupported: false };
     // The package-declared ZIP directory frozen into this activation, if any.
     let packageSourceDirectory = null;
     if (lifecycle === "enabled") {
@@ -2738,6 +2768,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
       writebackSupport = await documentWritebackSupport(currentConfig.packageRoute.packageAlias);
       assertDocumentWritebackForActivation(currentConfig, activationTemplate,
         writebackSupport.supported, writebackSupport.insertAfterSupported);
+      assertReviewSourceNoneSupported(currentConfig, activationTemplate, writebackSupport.reviewNoneSupported);
       assertStrictPhasedAttachments(currentConfig);
       assertPhasedNamingField(currentConfig);
       assertTriggerMetadata(currentConfig);
@@ -2803,6 +2834,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         assertPackageOptionsForTemplate(next, activationTemplate, { activation: true });
         assertDocumentWritebackForActivation(next, activationTemplate,
           writebackSupport.supported, writebackSupport.insertAfterSupported);
+        assertReviewSourceNoneSupported(next, activationTemplate, writebackSupport.reviewNoneSupported);
         assertDeliveryConfiguration(next, "activation");
       }
       if (typeof syncSubject === "function") {

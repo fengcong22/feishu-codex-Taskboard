@@ -496,10 +496,16 @@ function normalizeCourseNamingField(value, delivery, name = "courseNamingField")
   return field;
 }
 
-function normalizeSource(value, name, { allowBaseAttachment = true, allowVm = false } = {}) {
+function normalizeSource(value, name, { allowBaseAttachment = true, allowVm = false, allowNone = false } = {}) {
   const input = plainObject(value, name);
   assertKnownKeys(input, SOURCE_KEYS, name);
   const kind = nonEmptyString(input.kind, `${name}.kind`);
+  if (kind === "none" && allowNone) {
+    // The initial draft has no review comments: the package only does its generic rough cut.
+    // Taskboard checks the package template and declared capability; Bridge only carries it.
+    assertKnownKeys(input, new Set(["kind"]), name);
+    return { kind };
+  }
   if (!SOURCE_KINDS.has(kind) || (!allowBaseAttachment && kind === "base_attachment")
     || (kind === "vm" && !allowVm)) {
     fail(`${name}.kind is invalid`);
@@ -607,7 +613,7 @@ export function normalizeStage(value, metadata = {}, stageId = "stage") {
     reviewSource: normalizeSource(
       input.reviewSource,
       `stages.${stageId}.reviewSource`,
-      { allowBaseAttachment: false },
+      { allowBaseAttachment: false, allowNone: stageId === "initial" },
     ),
     audio: normalizeAudio(input.audio, `stages.${stageId}.audio`),
     artifactTargetPath: localPath(input.artifactTargetPath, `stages.${stageId}.artifactTargetPath`),

@@ -312,9 +312,15 @@ export function isAttachmentMetadataField(field) {
   return strictMetadataType(field, 17, ATTACHMENT_UI_TYPES);
 }
 
-function normalizeSource(source, metadata, name, { review = false } = {}) {
+function normalizeSource(source, metadata, name, { review = false, allowNone = false } = {}) {
   source = canonicalizeSource(source, name);
   const kind = text(source.kind, `${name}.kind`);
+  if (kind === REVIEW_SOURCE_NONE && review && allowNone) {
+    // An initial draft without review comments (document_edit_zip only, checked by the store):
+    // the package does its generic rough cut and reads no comments.
+    assertKnownKeys(source, new Set(["kind"]), name);
+    return { kind };
+  }
   if (kind === "docx_section") {
     const anchorText = text(source.anchorText ?? source.anchor_text, `${name}.anchorText`);
     return { kind, anchorText };
@@ -411,7 +417,8 @@ export function normalizeStage(stage, metadata = null, stageId = "stage") {
   const reviseTrigger = normalizeReviseTrigger(stage.reviseTrigger ?? stage.revise_trigger, {
     stageId, triggerFieldId, optionId, fieldNameValue,
   });
-  const reviewSource = normalizeSource(stage.reviewSource ?? stage.review_source, metadata, `stages.${stageId}.reviewSource`, { review: true });
+  const reviewSource = normalizeSource(stage.reviewSource ?? stage.review_source, metadata, `stages.${stageId}.reviewSource`,
+    { review: true, allowNone: stageId === "initial" });
   const audio = normalizeAudio(stage.audio, metadata, `stages.${stageId}.audio`);
   const artifactTargetPath = text(
     stage.artifactTargetPath ?? stage.artifact_target_path,
@@ -444,6 +451,8 @@ export function normalizeStage(stage, metadata = null, stageId = "stage") {
 }
 
 export const DOCUMENT_WRITEBACK_MAX_CHARS = 512;
+/** The initial stage's review source when the document has no review comments to read. */
+export const REVIEW_SOURCE_NONE = "none";
 
 /**
  * The review document heading a stage's version group is written under (document_edit_zip only;

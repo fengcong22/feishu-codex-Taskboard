@@ -21,6 +21,7 @@ import {
   audioDraftFromStage,
   DOCUMENT_WRITEBACK_INPUT,
   DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT,
+  DRAFT_REVIEW_NONE_INPUT,
   deriveRevisionReviewSources,
   FeishuStageEditor,
   isAttachmentField,
@@ -904,6 +905,9 @@ export function FeishuWorkflowPanel({
   // The package can create a missing heading after one the subject names.
   const writebackInsertAfterSupported = writebackSupported
     && Boolean((selectedPackage?.identity?.inputs ?? []).includes(DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT));
+  // The package can cut an initial draft without review comments.
+  const reviewNoneSupported = isEditWorkflow
+    && Boolean((selectedPackage?.identity?.inputs ?? []).includes(DRAFT_REVIEW_NONE_INPUT));
   const workflowUnknown = Boolean(workflowTemplate && !isVmWorkflow && !isZipWorkflow);
   const visibleSubjects = (base: FeishuBaseCatalog) => base.subjects.filter((subject) => subject.displayEnabled);
   const hiddenSubjects = (base: FeishuBaseCatalog) => base.subjects.filter((subject) => !subject.displayEnabled);
@@ -1002,7 +1006,10 @@ export function FeishuWorkflowPanel({
           } else if (matches.length > 1) errors.push(`${phaseLabel}的视频附件字段不唯一`);
         }
       }
-      if (!stage.reviewSource.anchorText?.trim()) errors.push(`${phaseLabel}需要剪辑意见目录标题`);
+      if (stage.reviewSource.kind === "none") {
+        if (stageId !== "initial" || !isEditWorkflow) errors.push(`${phaseLabel}必须读取剪辑意见`);
+        else if (!reviewNoneSupported) errors.push(`${phaseLabel}：当前剪辑包版本不支持不读剪辑意见`);
+      } else if (!stage.reviewSource.anchorText?.trim()) errors.push(`${phaseLabel}需要剪辑意见目录标题`);
       if (stage.audio.mode === "replace_original") {
         if (stage.audio.source?.kind === "docx_section") {
           if (!stage.audio.source.anchorText?.trim()) errors.push(`${phaseLabel}需要音频目录标题`);
@@ -1043,7 +1050,7 @@ export function FeishuWorkflowPanel({
     else if (metadataFieldMatches(triggerFields, subjectForm.namingFieldId).length > 1) errors.push("命名字段不唯一");
     const uniqueErrors = [...new Set(errors)];
     return { errors: uniqueErrors, saveErrors: uniqueErrors.filter((error) => !incompleteBindings.has(error)) };
-  }, [subjectForm, triggerFields, writebackSupported, writebackInsertAfterSupported]);
+  }, [subjectForm, triggerFields, writebackSupported, writebackInsertAfterSupported, reviewNoneSupported, isEditWorkflow]);
   const phasedValidationErrors = phasedValidation.errors;
   const draftValidationErrors = phasedValidation.saveErrors;
   const namingFieldTypeWarning = subjectForm?.stages && subjectForm.namingFieldId
@@ -2143,6 +2150,7 @@ export function FeishuWorkflowPanel({
               documentWriteback={isEditWorkflow ? {
                 supported: writebackSupported,
                 insertAfterSupported: writebackInsertAfterSupported,
+                reviewNoneSupported,
                 ...(writebackSupported && stageId !== "initial" ? {
                   previousAnchor: subjectForm.stages![PHASE_IDS[PHASE_IDS.indexOf(stageId) - 1]].documentWriteback?.anchorText ?? null,
                 } : {}),

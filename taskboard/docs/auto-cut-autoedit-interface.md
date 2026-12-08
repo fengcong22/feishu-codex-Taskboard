@@ -157,3 +157,21 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
   只读，显示上一阶段的回写标题；包不支持时回写标题输入框置灰，提示“当前剪辑包版本按固定标题回写”。
   回写标题下方是可选的“新建时插在哪个目录下方”，包没声明 `document_writeback_insert_after` 时置灰。
 - 已启用的学科升级后要补填回写标题并重新启用，才会改用新行为；在途任务使用已冻结的学科版本，不受影响。
+
+## 7. 初稿不读剪辑意见（`reviewSource: { "kind": "none" }` → `sources.review`）
+
+有些学科的审核文档里没有剪辑意见目录，初稿只按通用粗剪自动剪辑。
+
+- 能力声明：剪辑包 `PACKAGE-MANIFEST.json` 的 `interface.inputs` 含 `"draft_review_none"`。
+- 学科配置：只有本模板的**初稿**可以把 `stages.initial.reviewSource` 设为 `{ "kind": "none" }`，不带 `anchorText`
+  或其他字段（带了即 400）。初审修改、终审修改不接受 `none`（它们的意见来源由上一阶段回写标题自动填）。
+  Lite（`document_draft_zip`）或其他模板遇到即 `REVIEW_SOURCE_NONE_UNSUPPORTED`；本模板但包没声明
+  `draft_review_none` 时，保存草稿、导入共享配置和启用都以 `REVIEW_SOURCE_NONE_UNSUPPORTED` 拒绝。Bridge 的配置校验
+  同样只在 `initial` 阶段接受它。
+- 运行时：素材清单写 `sources.review: { "kind": "none" }`，不带其他字段，计入清单哈希。Taskboard 的素材清单校验只在本模板、
+  `binding.stage_id` 为 `initial` 时接受；其他阶段或 Lite 一律拒绝。剪辑包对初稿只做自动剪辑、不读意见（仍读“视频命名”表），
+  在其他阶段收到它时报 `source_manifest_invalid`。
+- 与“修改初稿”（`initial_trigger: "revise"`）可以同时使用：修改初稿读的是最新版本表格的剪辑备注栏，不读剪辑意见目录；
+  “无”只影响初稿首剪和重剪（`redo`）不读意见。
+- 页面：「素材与阶段」初稿的“剪辑意见来源类型”多一个“无”；包没声明 `draft_review_none` 时该选项置灰。选“无”后
+  “剪辑意见目录标题”置灰、不必填写。

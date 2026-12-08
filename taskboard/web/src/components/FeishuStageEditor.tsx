@@ -1,7 +1,8 @@
 import type { ChangeEvent } from "react";
 
 export type FeishuStageId = "initial" | "first_review" | "final_review";
-export type StageSourceKind = "docx_section" | "base_attachment" | "vm";
+/** "none" is only offered for a document_edit_zip initial draft's review comments. */
+export type StageSourceKind = "docx_section" | "base_attachment" | "vm" | "none";
 export type StageAudioMode = "video_original" | "replace_original";
 export type StageAudioSelection = "video_original" | StageSourceKind;
 
@@ -64,11 +65,14 @@ export interface FeishuStageWritebackProps {
   supported: boolean;
   /** The package can create a missing heading after one the subject names (insertAfterText). */
   insertAfterSupported?: boolean;
+  /** The package can cut an initial draft without review comments (reviewSource kind "none"). */
+  reviewNoneSupported?: boolean;
   previousAnchor?: string | null;
 }
 
 export const DOCUMENT_WRITEBACK_INPUT = "document_writeback_anchor";
 export const DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT = "document_writeback_insert_after";
+export const DRAFT_REVIEW_NONE_INPUT = "draft_review_none";
 
 /** Both texts as typed; null once both are empty, and no insertAfterText key while it is empty. */
 function writebackValue(anchorText: string, insertAfterText: string): FeishuStageValue["documentWriteback"] {
@@ -196,6 +200,7 @@ function cloneStage(value: FeishuStageValue): FeishuStageValue {
 }
 
 function sourceLabel(source: StageSourceValue): string {
+  if (source.kind === "none") return "无";
   return source.kind === "docx_section" ? "文档目录" : "Base 附件字段";
 }
 
@@ -249,6 +254,10 @@ export function FeishuStageEditor({
 
   function selectSourceKind(key: "videoSource" | "reviewSource", kind: StageSourceKind) {
     const current = value[key];
+    if (kind === "none") {
+      updateSource(key, { kind });
+      return;
+    }
     if (kind === "vm") {
       updateSource(key, { kind, vmidFieldId: current.vmidFieldId ?? "",
         department: current.department ?? "", reason: current.reason ?? "" });
@@ -262,6 +271,10 @@ export function FeishuStageEditor({
   function sourceControl(key: "videoSource" | "reviewSource", title: string) {
     const source = value[key];
     const docx = source.kind === "docx_section";
+    const none = source.kind === "none";
+    // Only a document_edit_zip initial draft may read no review comments; greyed out until the
+    // package declares draft_review_none.
+    const offerNone = key === "reviewSource" && stageId === "initial" && documentWriteback !== undefined;
     return <div className="feishu-stage-source-group">
       <label>
         <span>{title}来源类型</span>
@@ -274,9 +287,23 @@ export function FeishuStageEditor({
           <option value="docx_section">文档目录</option>
           {key === "videoSource" && <option value="base_attachment">Base 附件字段</option>}
           {key === "videoSource" && <option value="vm">VM 成片</option>}
+          {(offerNone || none) && <option value="none" disabled={!documentWriteback?.reviewNoneSupported}>无</option>}
         </select>
       </label>
-      {docx ? (
+      {none ? (
+        <>
+          <label>
+            <span>{title}目录标题</span>
+            <input
+              aria-label={`${label}${title}目录标题`}
+              value=""
+              disabled
+              placeholder="不读剪辑意见"
+            />
+          </label>
+          <small>初稿只按通用粗剪自动剪辑</small>
+        </>
+      ) : docx ? (
         <label>
           <span>{title}目录标题</span>
           <input
