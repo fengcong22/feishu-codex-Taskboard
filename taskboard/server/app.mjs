@@ -146,6 +146,7 @@ const SAFE_FEISHU_SUBSCRIPTION_ERRORS = new Map([
   ["INVALID_BASE_TOKEN", { status: 400, message: "飞书多维表格标识无效" }],
   ["FEISHU_SUBSCRIPTION_UNAVAILABLE", { status: 503, message: "飞书事件订阅服务不可用" }],
   ["FEISHU_SUBSCRIPTION_READ_FAILED", { status: 502, message: "无法读取飞书事件订阅状态，请检查应用权限" }],
+  ["FEISHU_SUBSCRIPTION_RATE_LIMITED", { status: 429, message: "飞书订阅状态查询过于频繁，请稍后自动重试" }],
   ["FEISHU_SUBSCRIPTION_MUTATION_FAILED", { status: 502, message: "无法更新飞书事件订阅，请检查应用权限" }],
   ["FEISHU_SUBSCRIPTION_VERIFY_FAILED", { status: 502, message: "飞书事件订阅状态未能确认，请刷新后重试" }],
   ["FEISHU_SUBSCRIPTION_INVALID_RESPONSE", { status: 502, message: "飞书返回了无法识别的订阅状态" }],

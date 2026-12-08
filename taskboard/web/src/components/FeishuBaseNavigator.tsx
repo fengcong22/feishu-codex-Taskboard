@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ApiError,
   getFeishuBaseSubscription,
   subscribeFeishuBase,
   unsubscribeFeishuBase,
@@ -10,9 +11,21 @@ import type { FeishuBaseCatalog, FeishuSubjectConfig } from "../types";
 import { LinearIcon } from "./LinearIcon";
 
 type SubscriptionState = {
-  status: "loading" | "ready" | "failed";
+  status: "loading" | "ready" | "retrying" | "failed";
   subscribed?: boolean;
 };
+
+/**
+ * Feishu limits subscription reads to roughly 10 per minute and the Bridge
+ * fails fast for a minute after a limit, so rate-limited reads keep the last
+ * known state and retry after these delays before reporting a failure.
+ */
+export const SUBSCRIPTION_RATE_LIMIT_RETRY_DELAYS_MS = [65_000, 130_000] as const;
+
+function isRateLimited(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.code === "FEISHU_SUBSCRIPTION_RATE_LIMITED" || error.status === 429);
+}
 
 /**
  * Builds the Feishu link for a Base or one of its tables. The stored
@@ -82,6 +95,7 @@ export function FeishuBaseNavigator({
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
   const [subscriptions, setSubscriptions] = useState<Record<string, SubscriptionState>>({});
   const subscriptionRequestVersions = useRef(new Map<string, number>());
+  const subscriptionRetryTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const lifecycleLabel = (subject: FeishuSubjectConfig) => {
     if (subject.lifecycle === "enabled") return text("已启用", "Enabled");
     if (subject.lifecycle === "disabled") return text("已停用", "Disabled");
@@ -116,7 +130,26 @@ export function FeishuBaseNavigator({
     });
   }, [catalog, selectedBaseToken]);
 
-  const refreshSubscription = useCallback(async (baseToken: string, reportError = false) => {
+  const clearSubscriptionRetry = useCallback((baseToken: string) => {
+    const timer = subscriptionRetryTimers.current.get(baseToken);
+    if (timer !== undefined) clearTimeout(timer);
+    subscriptionRetryTimers.current.delete(baseToken);
+  }, []);
+
+  useEffect(() => {
+    const timers = subscriptionRetryTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const refreshSubscription = useCallback(async (
+    baseToken: string,
+    reportError = false,
+    retryAttempt = 0,
+  ): Promise<{ subscribed: boolean } | null> => {
+    clearSubscriptionRetry(baseToken);
     const requestVersion = (subscriptionRequestVersions.current.get(baseToken) ?? 0) + 1;
     subscriptionRequestVersions.current.set(baseToken, requestVersion);
     setSubscriptions((current) => ({
@@ -133,6 +166,24 @@ export function FeishuBaseNavigator({
       return subscription;
     } catch (error) {
       if (subscriptionRequestVersions.current.get(baseToken) !== requestVersion) return null;
+      const retryDelay = isRateLimited(error) ? SUBSCRIPTION_RATE_LIMIT_RETRY_DELAYS_MS[retryAttempt] : undefined;
+      if (retryDelay !== undefined) {
+        // Keep the last known state instead of flagging a read failure; the
+        // limit clears on its own within a minute.
+        setSubscriptions((current) => {
+          const subscribed = current[baseToken]?.subscribed;
+          return {
+            ...current,
+            [baseToken]: subscribed === undefined ? { status: "retrying" } : { status: "ready", subscribed },
+          };
+        });
+        subscriptionRetryTimers.current.set(baseToken, setTimeout(() => {
+          subscriptionRetryTimers.current.delete(baseToken);
+          if (subscriptionRequestVersions.current.get(baseToken) !== requestVersion) return;
+          void refreshSubscription(baseToken, false, retryAttempt + 1);
+        }, retryDelay));
+        return null;
+      }
       setSubscriptions((current) => ({
         ...current,
         [baseToken]: { status: "failed", subscribed: current[baseToken]?.subscribed },
@@ -142,7 +193,7 @@ export function FeishuBaseNavigator({
       }
       return null;
     }
-  }, [onError, text]);
+  }, [clearSubscriptionRetry, onError, text]);
 
   useEffect(() => {
     // Subscription badges stay visible while a Base is collapsed, so read
@@ -187,6 +238,7 @@ export function FeishuBaseNavigator({
     if (!state) return text("未读取", "Not checked");
     if (state?.status === "failed") return text("读取失败", "Unable to read");
     if (state?.status === "loading") return text("读取中", "Loading");
+    if (state?.status === "retrying") return text("稍后重试", "Retrying soon");
     return state.subscribed ? text("事件已订阅", "Subscribed") : text("事件未订阅", "Not subscribed");
   }
 
@@ -246,6 +298,7 @@ export function FeishuBaseNavigator({
     // A newer action supersedes an automatic read that is still in flight.
     const requestVersion = (subscriptionRequestVersions.current.get(base.baseToken) ?? 0) + 1;
     subscriptionRequestVersions.current.set(base.baseToken, requestVersion);
+    clearSubscriptionRetry(base.baseToken);
     setBusyActionKey(key);
     setOpenMenuKey(null);
     try {
