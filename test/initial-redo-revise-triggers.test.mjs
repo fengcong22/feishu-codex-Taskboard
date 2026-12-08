@@ -4,8 +4,9 @@
  * Covers:
  *   1. Workflow-config validation — both options, uniqueness across stages.
  *   2. Event decision — redo and revise edges each register, unrelated options ignored.
- *   3. Source manifest — initial_trigger written for two-option subjects, omitted for one.
- *   4. Existing single-trigger subjects are unaffected.
+ *   3. Source manifest — every edit-package draft run writes initial_trigger (redo unless
+ *      the subject's 修改初稿 option started it); Lite and runs without a recorded option omit it.
+ *   4. Existing single-trigger subjects still validate and register.
  */
 
 import assert from "node:assert/strict";
@@ -216,7 +217,7 @@ async function tmpDirs() {
   return { dataDirectory, packageRoot };
 }
 
-function runInput({ dataDirectory, packageRoot }, afterOptionId, withRevise = true) {
+function runInput({ dataDirectory, packageRoot }, afterOptionId, withRevise = true, workflowTemplate = { id: "document_edit_zip", version: 1 }) {
   const stage = {
     nameSuffix: "_初稿",
     videoSource: { kind: "docx_section", anchorText: "录屏" },
@@ -239,7 +240,7 @@ function runInput({ dataDirectory, packageRoot }, afterOptionId, withRevise = tr
       baseToken: "bas_a",
       tableId: "tbl_a",
       recordId: "rec-rt-1",
-      afterOptionId,
+      ...(afterOptionId === undefined ? {} : { afterOptionId }),
     },
     subjectVersion: {
       documentField: { fieldId: "fld_doc" },
@@ -249,7 +250,7 @@ function runInput({ dataDirectory, packageRoot }, afterOptionId, withRevise = tr
       stages: { initial: stage },
     },
     packageSnapshot: {
-      workflowTemplate: { id: "document_edit_zip", version: 1 },
+      workflowTemplate,
       zipSourceDirectory: packageRoot,
     },
     controlledContext: {
@@ -282,15 +283,38 @@ test("manifest contains initial_trigger:revise when triggered by revise option",
   }
 });
 
-test("manifest omits initial_trigger when only one trigger option configured", async () => {
+async function manifestFor(afterOptionId, withRevise, workflowTemplate) {
   const dirs = await tmpDirs();
   try {
-    const result = await prepareFeishuRunInputs(runInput(dirs, "opt_redo", false));
-    const manifest = JSON.parse(await readFile(result.manifestPath, "utf8"));
-    assert.equal(manifest.initial_trigger, undefined);
+    const input = runInput(dirs, afterOptionId, withRevise, workflowTemplate);
+    if (workflowTemplate && workflowTemplate.id !== "document_edit_zip") delete input.subjectVersion.packageOptions;
+    const result = await prepareFeishuRunInputs(input);
+    return JSON.parse(await readFile(result.manifestPath, "utf8"));
   } finally {
     await Promise.allSettled([rm(dirs.dataDirectory, { recursive: true }), rm(dirs.packageRoot, { recursive: true })]);
   }
+}
+
+// 2026-12-08: a single-option subject's 待剪辑 used to send no initial_trigger, so the package read
+// an existing draft's editor notes and stopped with no_editor_notes. 待剪辑 always cuts again.
+test("single-trigger subject's 待剪辑 writes initial_trigger:redo", async () => {
+  const manifest = await manifestFor("opt_redo", false);
+  assert.equal(manifest.initial_trigger, "redo");
+});
+
+test("two-option subject still writes redo for 待剪辑 and revise for 修改初稿", async () => {
+  assert.equal((await manifestFor("opt_redo", true)).initial_trigger, "redo");
+  assert.equal((await manifestFor("opt_revise", true)).initial_trigger, "revise");
+});
+
+test("manifest omits initial_trigger when the run recorded no trigger option", async () => {
+  assert.equal((await manifestFor(undefined, false)).initial_trigger, undefined);
+  assert.equal((await manifestFor(undefined, true)).initial_trigger, undefined);
+});
+
+test("Lite manifest never carries initial_trigger", async () => {
+  const lite = { id: "document_draft_zip", version: 1 };
+  assert.equal((await manifestFor("opt_redo", false, lite)).initial_trigger, undefined);
 });
 
 // ---------------------------------------------------------------------------

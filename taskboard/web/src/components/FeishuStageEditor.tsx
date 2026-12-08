@@ -388,7 +388,7 @@ export function FeishuStageEditor({
     <div className="feishu-stage-editor-body">
       <div className="feishu-stage-trigger">
         <label>
-          <span>{label}触发选项{value.reviseTrigger ? "（待剪辑）" : ""}</span>
+          <span>{label}触发选项{stageId === "initial" && enableReviseTrigger ? "（重剪）" : ""}</span>
           <select
             aria-label={`${label}触发选项`}
             value={value.trigger.optionId ?? ""}
@@ -420,6 +420,11 @@ export function FeishuStageEditor({
                 .filter((option) => option.id !== value.trigger.optionId)
                 .map((option, index) => <option key={`${option.id}:${index}`} value={option.id}>{option.name}</option>)}
             </select>
+            <small>
+              {value.reviseTrigger
+                ? "选这个选项时按最新一版初稿的剪辑备注修改；主触发选项从原片重剪"
+                : "未设置：主触发选项每次都从原片重剪，系统不会按剪辑备注修改初稿"}
+            </small>
           </label>
         )}
       </div>

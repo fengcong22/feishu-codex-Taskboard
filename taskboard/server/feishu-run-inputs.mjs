@@ -328,11 +328,16 @@ export async function prepareFeishuRunInputs({
       })(),
     },
     ...(packageOptions === undefined ? {} : { package_options: packageOptions }),
-    // Write initial_trigger only when the subject has a reviseTrigger configured.
-    // A subject with only one option omits the field entirely.
-    ...(stageId === "initial" && stage.reviseTrigger !== undefined && origin.afterOptionId
+    // Every edit-package draft run says which option started it: the subject's 修改初稿 option
+    // (reviseTrigger) edits the latest draft from its editor's notes, any other trigger option
+    // (待剪辑) cuts the draft again from the source. A subject without a reviseTrigger therefore
+    // always sends "redo": without the field the package would read an existing draft's editor
+    // notes and stop with no_editor_notes when that column is empty (2026-12-08). Lite never
+    // takes the field; a run without a recorded option (older registrations) omits it.
+    ...(stageId === "initial" && isEditPackageTemplate(workflowTemplate) && origin.afterOptionId
       ? {
-        initial_trigger: origin.afterOptionId === stage.reviseTrigger.optionId
+        initial_trigger: stage.reviseTrigger?.optionId !== undefined
+          && origin.afterOptionId === stage.reviseTrigger.optionId
           ? "revise"
           : "redo",
       }
