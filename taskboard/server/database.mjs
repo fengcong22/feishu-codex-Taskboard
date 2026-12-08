@@ -1384,6 +1384,23 @@ export class TaskboardDatabase {
       CREATE INDEX IF NOT EXISTS feishu_course_bindings_record
         ON feishu_course_bindings(base_token, table_id, record_id);
 
+      CREATE TABLE IF NOT EXISTS feishu_course_binding_rebinds (
+        id TEXT PRIMARY KEY,
+        course_binding_id TEXT NOT NULL REFERENCES feishu_course_bindings(id) ON DELETE RESTRICT,
+        previous_actual_root TEXT NOT NULL,
+        previous_course_path TEXT NOT NULL,
+        previous_display_path TEXT NOT NULL,
+        previous_canonical_location_key TEXT NOT NULL,
+        previous_path_kind TEXT NOT NULL,
+        actual_root TEXT NOT NULL,
+        course_path TEXT NOT NULL,
+        subject_version INTEGER NOT NULL CHECK (subject_version > 0),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS feishu_course_binding_rebinds_binding
+        ON feishu_course_binding_rebinds(course_binding_id, created_at, id);
+
       CREATE TABLE IF NOT EXISTS feishu_delivery_facts (
         id TEXT PRIMARY KEY,
         dedupe_key TEXT NOT NULL UNIQUE,

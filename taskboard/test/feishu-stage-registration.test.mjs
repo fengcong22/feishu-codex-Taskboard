@@ -1182,3 +1182,188 @@ test("canonical stage registration rejects an event id rebound to another record
     await rm(fixtureData.directory, { recursive: true, force: true });
   }
 });
+
+function rebindFixture() {
+  return fixture({
+    coursePathResolver: {
+      classifyDrive: async () => "local",
+      resolveMappedDrive: async () => { throw new Error("local roots do not resolve UNC mappings"); },
+    },
+    uploadWorker: { start() {}, wake() {}, async close() {} },
+  });
+}
+
+function rebindDelivery(rootPath) {
+  return {
+    version: 1,
+    rootPath,
+    courseNaming: { mode: "reuse_artifact_naming", fieldId: null },
+    coursePathWriteback: { enabled: false, fieldId: null },
+    writeback: {},
+    finalDirectoryTrigger: { enabled: false, fieldId: null, optionId: null },
+  };
+}
+
+// Registers one delivery task under `oldRoot`, stores a verified ZIP for its
+// run and queues it, the way a finished initial stage reaches the uploader.
+async function queuedDeliveryUpload(fixtureData, { suffix, courseName, oldRoot }) {
+  const db = fixtureData.app.database.database;
+  const subject = await enableSubject(fixtureData, { delivery: rebindDelivery(oldRoot) });
+  const created = await request(fixtureData.baseUrl, "/api/local/feishu/tasks", registration(subject, {
+    event: { eventId: `evt-${suffix}`, recordId: `rec-${suffix}` },
+    controlledContext: { courseName },
+  }));
+  assert.equal(created.response.status, 201, JSON.stringify(created.body));
+  const task = created.body.task;
+  const run = fixtureData.app.database.createFeishuAutoCutRun({
+    runId: `run-${suffix}`,
+    taskId: task.id,
+    subjectKey: subject.subjectKey,
+    configVersion: subject.configVersion,
+    stageId: "initial",
+    eventId: `evt-${suffix}`,
+    resultPath: path.join(fixtureData.directory, "run-result.json"),
+  });
+  const now = new Date().toISOString();
+  const insertArtifact = (id, filename, sha, runId = run.runId) => db.prepare(`
+    INSERT INTO task_artifacts (
+      id, task_id, run_id, storage_key, filename, content_type, size, sha256,
+      source_mode, validation_status, entry_count, draft_root, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 'application/zip', 1, ?, 'driver_report', 'verified', 1, 'draft', ?, ?)
+  `).run(id, task.id, runId, `storage-${id}`, filename, sha, now, now);
+  insertArtifact(`artifact-${suffix}-1`, `${courseName}_初稿.zip`, "a".repeat(64));
+  db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(task.id);
+  const queued = await request(fixtureData.baseUrl, `/api/local/tasks/${encodeURIComponent(task.id)}/upload-queue`,
+    { artifactId: `artifact-${suffix}-1` });
+  assert.equal(queued.response.status, 202, JSON.stringify(queued.body));
+  return { task, run, uploadId: queued.body.upload.id, insertArtifact };
+}
+
+function courseBindingClient(fixtureData, taskId) {
+  const url = `${fixtureData.baseUrl}/api/local/tasks/${encodeURIComponent(taskId)}/course-binding`;
+  return {
+    async inspect() {
+      const response = await localRequest(url, { headers: { "x-taskboard-client": "web" } });
+      return { status: response.status, body: await response.json() };
+    },
+    async rebind(body, headers = { "x-taskboard-client": "web" }) {
+      const response = await localRequest(`${url}/rebind`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    },
+  };
+}
+
+test("a course frozen with a missing delivery root moves to the current root and requeues its failed ZIP", async () => {
+  const fixtureData = await rebindFixture();
+  const oldRoot = path.join(fixtureData.directory, "old-root");
+  const newRoot = path.join(fixtureData.directory, "new-root");
+  const db = fixtureData.app.database.database;
+  try {
+    const { task, run, uploadId, insertArtifact } = await queuedDeliveryUpload(fixtureData, {
+      suffix: "rebind", courseName: "课程001", oldRoot,
+    });
+    db.prepare(`
+      UPDATE artifact_uploads SET status = 'failed', error_code = 'DELIVERY_ROOT_UNAVAILABLE',
+        error_message = 'The delivery directory is unavailable' WHERE id = ?
+    `).run(uploadId);
+
+    // The operator points the subject at a new, reachable root.
+    await mkdir(newRoot);
+    await enableSubject(fixtureData, { delivery: rebindDelivery(newRoot) });
+
+    const client = courseBindingClient(fixtureData, task.id);
+    const inspected = await client.inspect();
+    assert.equal(inspected.status, 200, JSON.stringify(inspected.body));
+    assert.equal(inspected.body.courseBinding.actualRoot, oldRoot);
+    assert.equal(inspected.body.courseBinding.currentRoot, newRoot);
+    assert.equal(inspected.body.courseBinding.rebindable, true);
+
+    const version = fixtureData.app.database.getTask(task.id).version;
+    assert.equal((await client.rebind({ version, expectedActualRoot: oldRoot }, {})).status, 403);
+    const stale = await client.rebind({ version: version + 1, expectedActualRoot: oldRoot });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.error.code, "VERSION_CONFLICT");
+
+    const moved = await client.rebind({ version, expectedActualRoot: oldRoot });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    assert.equal(moved.body.courseBinding.actualRoot, newRoot);
+    assert.deepEqual(moved.body.uploads.map((upload) => [upload.id, upload.status]), [[uploadId, "queued"]]);
+    assert.deepEqual({ ...db.prepare(`
+      SELECT target_path, publication_root_path, error_code FROM artifact_uploads WHERE id = ?
+    `).get(uploadId) }, {
+      target_path: path.join(newRoot, "课程001", "01初稿"),
+      publication_root_path: newRoot,
+      error_code: null,
+    });
+    assert.deepEqual({ ...db.prepare(`
+      SELECT previous_actual_root, actual_root FROM feishu_course_binding_rebinds
+    `).get() }, { previous_actual_root: oldRoot, actual_root: newRoot });
+
+    const again = await client.rebind({ version, expectedActualRoot: newRoot });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error.code, "COURSE_BINDING_ALREADY_CURRENT");
+
+    // A later ZIP of the same task still carries the old frozen stage path; it
+    // is matched through the rebind history and published under the new root.
+    const rerun = fixtureData.app.database.createFeishuAutoCutRun({
+      runId: "run-rebind-2",
+      taskId: task.id,
+      subjectKey: run.subjectKey,
+      configVersion: run.configVersion,
+      stageId: "initial",
+      eventId: "evt-rebind",
+      resultPath: path.join(fixtureData.directory, "run-result-2.json"),
+    });
+    insertArtifact("artifact-rebind-2", "课程001_初稿_v2.zip", "b".repeat(64), rerun.runId);
+    const later = await request(fixtureData.baseUrl, `/api/local/tasks/${encodeURIComponent(task.id)}/upload-queue`,
+      { artifactId: "artifact-rebind-2" });
+    assert.equal(later.response.status, 202, JSON.stringify(later.body));
+    assert.equal(
+      db.prepare("SELECT target_path FROM artifact_uploads WHERE id = ?").get(later.body.upload.id).target_path,
+      path.join(newRoot, "课程001", "01初稿"),
+    );
+  } finally {
+    await fixtureData.app.close();
+    await rm(fixtureData.directory, { recursive: true, force: true });
+  }
+});
+
+test("a course with a queued upload or an unreachable current root does not move", async () => {
+  const fixtureData = await rebindFixture();
+  const oldRoot = path.join(fixtureData.directory, "old-root");
+  const newRoot = path.join(fixtureData.directory, "new-root");
+  const db = fixtureData.app.database.database;
+  try {
+    const { task, uploadId } = await queuedDeliveryUpload(fixtureData, {
+      suffix: "rebind-blocked", courseName: "课程002", oldRoot,
+    });
+    // The new root is configured but does not exist yet.
+    await enableSubject(fixtureData, { delivery: rebindDelivery(newRoot) });
+    const client = courseBindingClient(fixtureData, task.id);
+    const version = fixtureData.app.database.getTask(task.id).version;
+
+    const inspected = await client.inspect();
+    assert.equal(inspected.body.courseBinding.rebindable, false);
+    assert.equal(inspected.body.courseBinding.blocker, "COURSE_BINDING_UPLOAD_ACTIVE");
+    const active = await client.rebind({ version, expectedActualRoot: oldRoot });
+    assert.equal(active.status, 409);
+    assert.equal(active.body.error.code, "COURSE_BINDING_UPLOAD_ACTIVE");
+
+    db.prepare("UPDATE artifact_uploads SET status = 'failed', error_code = 'DELIVERY_ROOT_UNAVAILABLE' WHERE id = ?")
+      .run(uploadId);
+    const unreachable = await client.rebind({ version, expectedActualRoot: oldRoot });
+    assert.equal(unreachable.status, 409);
+    assert.equal(unreachable.body.error.code, "DELIVERY_ROOT_UNREACHABLE");
+
+    assert.equal(db.prepare("SELECT actual_root FROM feishu_course_bindings WHERE record_id = ?")
+      .get("rec-rebind-blocked").actual_root, oldRoot);
+    assert.equal(db.prepare("SELECT status FROM artifact_uploads WHERE id = ?").get(uploadId).status, "failed");
+  } finally {
+    await fixtureData.app.close();
+    await rm(fixtureData.directory, { recursive: true, force: true });
+  }
+});

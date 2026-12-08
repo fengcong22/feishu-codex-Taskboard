@@ -16591,3 +16591,35 @@ body:has(.feishu-configuration-stack) .ai-chat-launcher {
 .bulk-action-bar button:disabled { opacity: 0.45; cursor: default; }
 .bulk-delete-preview { max-height: 132px; margin: 10px 0 0; padding-left: 18px; overflow: auto; color: var(--text-secondary); font-size: 11px; }
 .bulk-delete-preview li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.course-binding-rebind {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.course-binding-rebind span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.artifact-upload-queue .course-binding-rebind button {
+  display: inline-block;
+  width: auto;
+  height: auto;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.course-binding-rebind [role="alert"] {
+  color: var(--danger);
+}

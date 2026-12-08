@@ -64,7 +64,7 @@ import {
   normalizeOptionalSourceFolder,
 } from "./feishu-controlled-context.mjs";
 import { createFeishuDeliveryStore } from "./feishu-delivery-store.mjs";
-import { deriveStageDestination, previewCoursePath } from "./feishu-course-path.mjs";
+import { canonicalCoursePathKey, deriveStageDestination, previewCoursePath } from "./feishu-course-path.mjs";
 import { createWindowsCoursePathResolver } from "./feishu-course-path-resolver.mjs";
 import {
   createFeishuDirectoryOperationStore,
@@ -5083,13 +5083,22 @@ export function createTaskboardServer(options = {}) {
           "The verified ZIP is not bound to one course delivery run",
         );
       }
-      if (deriveStageDestination(deliveryBinding, uploadMetadata.stageId) !== stageTargetPath) {
+      const boundTargetPath = deriveStageDestination(deliveryBinding, uploadMetadata.stageId);
+      // A course moved to a new delivery root keeps its earlier course paths in
+      // its rebind history; a ZIP frozen with one of them publishes under the
+      // binding's current root instead.
+      const frozenWithEarlierRoot = boundTargetPath !== stageTargetPath
+        && deliveryStore.listCourseBindingRebinds(deliveryBinding.bindingId).some((rebind) => (
+          deriveStageDestination({ coursePath: rebind.previousCoursePath }, uploadMetadata.stageId) === stageTargetPath
+        ));
+      if (boundTargetPath !== stageTargetPath && !frozenWithEarlierRoot) {
         throw new ApiError(
           409,
           "ARTIFACT_DELIVERY_BINDING_INVALID",
           "The frozen ZIP target no longer matches its course delivery binding",
         );
       }
+      target.targetPath = boundTargetPath;
     }
     const upload = database.createArtifactUpload({
       taskId: task.id,
@@ -8677,6 +8686,103 @@ export function createTaskboardServer(options = {}) {
           return sendJson(response, 202, { upload });
         }
         return methodNotAllowed(response, action === null ? ["GET", "POST"] : ["POST"]);
+      }
+
+      const taskCourseBindingRoute = pathname.match(/^\/api\/local\/tasks\/([^/]+)\/course-binding(?:\/(rebind))?$/);
+      if (taskCourseBindingRoute) {
+        // The course delivery root is frozen when a record first binds. When
+        // that folder is gone (renamed, moved to the NAS), the operator can move
+        // the course to the subject's current root while nothing has been
+        // published under the old one; failed uploads are requeued there.
+        assertLoopbackRequest(request);
+        assertNoQuery(url.searchParams, pathname);
+        if (request.headers["x-taskboard-client"] !== "web") {
+          throw new ApiError(403, "LOCAL_SETTINGS_CLIENT_REQUIRED", "Course rebinding requires an explicit web request");
+        }
+        const taskId = decodeRouteSegment(taskCourseBindingRoute[1], "Task id");
+        const action = taskCourseBindingRoute[2] ?? null;
+        const task = database.getTask(taskId);
+        if (!task) throw new ApiError(404, "TASK_NOT_FOUND", `Task '${taskId}' does not exist`);
+        const metadata = assertTaskArtifactEligible(task);
+        if (metadata.deliverySource === "simulation") {
+          throw new ApiError(409, "SIMULATION_UPLOAD_FORBIDDEN", "Simulated tasks cannot publish ZIP artifacts");
+        }
+        const binding = deliveryStore.getCourseBinding({
+          baseToken: metadata.baseToken,
+          tableId: metadata.tableId,
+          recordId: metadata.recordId,
+        });
+        if (!binding) throw new ApiError(404, "COURSE_BINDING_NOT_FOUND", "This record has no course delivery binding");
+        const subjectKey = metadata.subjectKey ?? `${metadata.baseToken}:${metadata.tableId}`;
+        const active = database.resolveFeishuSubjectVersionAt(subjectKey, Date.now());
+        const currentRoot = active?.delivery?.version === 1 && typeof active.delivery.rootPath === "string"
+          && active.delivery.rootPath.trim()
+          ? active.delivery.rootPath.trim()
+          : null;
+        const sameRoot = (left, right) => {
+          try { return canonicalCoursePathKey(left) === canonicalCoursePathKey(right); } catch { return false; }
+        };
+        const blocker = currentRoot === null
+          ? "DELIVERY_ROOT_NOT_CONFIGURED"
+          : sameRoot(currentRoot, binding.actualRoot)
+            ? "COURSE_BINDING_ALREADY_CURRENT"
+            : deliveryStore.courseBindingRebindBlocker(binding.bindingId);
+        if (action === null) {
+          if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+          return sendJson(response, 200, { courseBinding: {
+            bindingId: binding.bindingId,
+            courseName: binding.courseName,
+            actualRoot: binding.actualRoot,
+            coursePath: binding.coursePath,
+            currentRoot,
+            rebindable: blocker === null,
+            blocker,
+          } });
+        }
+        if (request.method !== "POST") return methodNotAllowed(response, ["POST"]);
+        const body = await readJson(request);
+        assertPlainObject(body);
+        assertAllowedKeys(body, new Set(["version", "expectedActualRoot"]));
+        if (body.version !== task.version) {
+          throw new ApiError(409, "VERSION_CONFLICT", "The task changed. Refresh and retry.");
+        }
+        if (body.expectedActualRoot !== binding.actualRoot) {
+          throw new ApiError(409, "COURSE_BINDING_CHANGED", "The course binding changed. Refresh and retry.");
+        }
+        if (blocker) throw new ApiError(409, blocker, "This course cannot move to the current delivery root");
+        const check = await checkDeliveryRoot(currentRoot);
+        if (!check.ok) throw new ApiError(409, "DELIVERY_ROOT_UNREACHABLE", check.message);
+        let rebound;
+        try {
+          const resolvedPaths = await previewCoursePath({
+            rootPath: currentRoot,
+            courseName: binding.courseName,
+          }, coursePathResolver);
+          rebound = deliveryStore.rebindCourseBinding({
+            bindingId: binding.bindingId,
+            expectedActualRoot: binding.actualRoot,
+            resolvedPaths,
+            subjectVersion: active.configVersion,
+          });
+        } catch (error) {
+          const code = typeof error?.code === "string" && error.code.trim() ? error.code.trim() : "COURSE_BINDING_FAILED";
+          throw new ApiError(409, code, "The course could not move to the current delivery root");
+        }
+        const uploads = rebound.requeuedUploadIds.map((id) => database.getArtifactUpload(id)).filter(Boolean);
+        for (const upload of uploads) emitArtifactUploadUpdated(upload);
+        if (uploads.length > 0) wakeUploadWorker();
+        return sendJson(response, 200, {
+          courseBinding: {
+            bindingId: rebound.binding.bindingId,
+            courseName: rebound.binding.courseName,
+            actualRoot: rebound.binding.actualRoot,
+            coursePath: rebound.binding.coursePath,
+            currentRoot,
+            rebindable: false,
+            blocker: "COURSE_BINDING_ALREADY_CURRENT",
+          },
+          uploads,
+        });
       }
 
       const taskArtifactUploadQueueRoute = pathname.match(/^\/api\/local\/tasks\/([^/]+)\/upload-queue$/);
