@@ -283,7 +283,13 @@ export async function prepareFeishuRunInputs({
       // The heading this round is written back under: frozen in the subject version, which only
       // carries it when the package declared it understands it (checked at activation).
       ...(isEditPackageTemplate(workflowTemplate) && stage.documentWriteback?.anchorText
-        ? { writeback_anchor_text: text(stage.documentWriteback.anchorText, "stage.documentWriteback.anchorText") }
+        ? {
+          writeback_anchor_text: text(stage.documentWriteback.anchorText, "stage.documentWriteback.anchorText"),
+          // Where the package creates that heading when the document lacks it; absent when unset.
+          ...(stage.documentWriteback.insertAfterText
+            ? { writeback_insert_after_text: text(stage.documentWriteback.insertAfterText, "stage.documentWriteback.insertAfterText") }
+            : {}),
+        }
         : {}),
     },
     sources: {

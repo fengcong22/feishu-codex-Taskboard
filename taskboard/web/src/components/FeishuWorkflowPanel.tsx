@@ -20,6 +20,7 @@ import type {
 import {
   audioDraftFromStage,
   DOCUMENT_WRITEBACK_INPUT,
+  DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT,
   deriveRevisionReviewSources,
   FeishuStageEditor,
   isAttachmentField,
@@ -900,6 +901,9 @@ export function FeishuWorkflowPanel({
   // its comments under the previous stage's heading (docs/document-writeback-anchor-design.md).
   const writebackSupported = isEditWorkflow
     && Boolean((selectedPackage?.identity?.inputs ?? []).includes(DOCUMENT_WRITEBACK_INPUT));
+  // The package can create a missing heading after one the subject names.
+  const writebackInsertAfterSupported = writebackSupported
+    && Boolean((selectedPackage?.identity?.inputs ?? []).includes(DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT));
   const workflowUnknown = Boolean(workflowTemplate && !isVmWorkflow && !isZipWorkflow);
   const visibleSubjects = (base: FeishuBaseCatalog) => base.subjects.filter((subject) => subject.displayEnabled);
   const hiddenSubjects = (base: FeishuBaseCatalog) => base.subjects.filter((subject) => !subject.displayEnabled);
@@ -965,6 +969,16 @@ export function FeishuWorkflowPanel({
       const named = PHASE_IDS.map(anchor).filter(Boolean);
       if (new Set(named).size !== named.length) errors.push("各阶段的成片回写目录标题不能相同");
     }
+    for (const stageId of writebackInsertAfterSupported ? PHASE_IDS : []) {
+      const writeback = subjectForm.stages?.[stageId]?.documentWriteback;
+      const insertAfter = writeback?.insertAfterText;
+      if (insertAfter === undefined || insertAfter === "") continue;
+      const phaseLabel = PHASE_LABELS[stageId];
+      if (!writeback?.anchorText?.trim()) errors.push(`${phaseLabel}的新建位置需要先填写成片回写目录标题`);
+      else if (!insertAfter.trim()) errors.push(`${phaseLabel}的新建位置不能只填空格`);
+      else if ([...insertAfter.trim()].length > 512) errors.push(`${phaseLabel}的新建位置不能超过 512 字`);
+      else if (insertAfter.trim() === writeback.anchorText.trim()) errors.push(`${phaseLabel}的新建位置不能和成片回写目录标题相同`);
+    }
     for (const stageId of PHASE_IDS) {
       const stage = subjectForm.stages[stageId];
       if (!stage) continue;
@@ -1029,7 +1043,7 @@ export function FeishuWorkflowPanel({
     else if (metadataFieldMatches(triggerFields, subjectForm.namingFieldId).length > 1) errors.push("命名字段不唯一");
     const uniqueErrors = [...new Set(errors)];
     return { errors: uniqueErrors, saveErrors: uniqueErrors.filter((error) => !incompleteBindings.has(error)) };
-  }, [subjectForm, triggerFields, writebackSupported]);
+  }, [subjectForm, triggerFields, writebackSupported, writebackInsertAfterSupported]);
   const phasedValidationErrors = phasedValidation.errors;
   const draftValidationErrors = phasedValidation.saveErrors;
   const namingFieldTypeWarning = subjectForm?.stages && subjectForm.namingFieldId
@@ -2128,6 +2142,7 @@ export function FeishuWorkflowPanel({
               showArtifactTargetPath={!subjectForm.delivery}
               documentWriteback={isEditWorkflow ? {
                 supported: writebackSupported,
+                insertAfterSupported: writebackInsertAfterSupported,
                 ...(writebackSupported && stageId !== "initial" ? {
                   previousAnchor: subjectForm.stages![PHASE_IDS[PHASE_IDS.indexOf(stageId) - 1]].documentWriteback?.anchorText ?? null,
                 } : {}),

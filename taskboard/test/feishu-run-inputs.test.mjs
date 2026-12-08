@@ -440,6 +440,11 @@ test("document_edit_zip run inputs name the stage's write-back heading; Lite and
     const named = await read(EDIT_TEMPLATE, { anchorText: "视频初审" });
     assert.equal(named.manifest.document.writeback_anchor_text, "视频初审");
     assert.equal(named.sha, sourceManifestSha256(named.manifest, { workflowTemplate: EDIT_TEMPLATE }));
+    assert.equal(Object.hasOwn(named.manifest.document, "writeback_insert_after_text"), false);
+    const placed = await read(EDIT_TEMPLATE, { anchorText: "视频初审", insertAfterText: "二、录屏" });
+    assert.equal(placed.manifest.document.writeback_insert_after_text, "二、录屏");
+    assert.equal(placed.sha, sourceManifestSha256(placed.manifest, { workflowTemplate: EDIT_TEMPLATE }));
+    assert.notEqual(placed.sha, named.sha);
     const unset = await read(EDIT_TEMPLATE, null);
     assert.equal(Object.hasOwn(unset.manifest.document, "writeback_anchor_text"), false);
     const legacy = await read({ id: "document_draft_zip", version: 1 }, { anchorText: "视频初审" });

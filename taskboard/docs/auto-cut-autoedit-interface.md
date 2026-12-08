@@ -137,9 +137,23 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
   包没有声明支持而学科填了回写标题，启用报 `DOCUMENT_WRITEBACK_UNSUPPORTED`，因此冻结的学科版本只在包支持时才带这个字段。
 - 运行时，学科版本的本阶段带了回写标题，素材清单 `document` 才多一个 `writeback_anchor_text`，计入清单哈希；
   素材清单校验只在本模板下接受它，Lite 遇到即 `SOURCE_MANIFEST_FIELD_UNSUPPORTED`。
-- 剪辑包带着它时只按这个标题写回（精确匹配，再去编号匹配一次），找不到或多个时写
-  `blocked/feishu_write_anchor_missing` / `feishu_write_anchor_ambiguous`，不新建章节；初审、终审轮从
+- 剪辑包带着它时按这个标题写回（精确匹配，再去编号匹配一次）。文档里没有这个标题时**新建**：标题文字与配置完全一样，
+  不自动编号，插在参照标题那一节的末尾、与参照标题同级。参照标题按顺序取：
+  1. 本阶段的 `writeback_insert_after_text`（见下）；
+  2. 没有时：初审修改、终审修改用上一阶段的回写标题；初稿用原片所在章节（原片来源为 `docx_section` 时）；
+  3. 初稿原片不在文档里时：插在顶级标题的最后，“节点 / 上线”之前。
+
+  仍然阻断（`blocked/…`，不写入任何块）：回写标题有多个同名（`feishu_write_anchor_ambiguous`）；参照标题找不到
+  （`feishu_write_anchor_missing`）；参照标题有多个（`feishu_write_anchor_ambiguous`）。初审、终审轮从
   `sources.review.anchor_text` 读意见，节内只读最新版本组下方的内容。不带时按固定的“初审/终审/出片”章节名处理。
+- 新建位置（`documentWriteback.insertAfterText` → `document.writeback_insert_after_text`）：剪辑包在 `interface.inputs`
+  另声明 `"document_writeback_insert_after"` 时，每个阶段可选填 `documentWriteback: { "anchorText": "视频初审",
+  "insertAfterText": "二、录屏" }`，填文档里已有的标题，主要给初稿用。保存时校验：只能与本阶段的 `anchorText` 一起出现，
+  去首尾空格后非空、最长 512 字，不能与本阶段 `anchorText` 相同。包没声明而学科填了，启用报
+  `DOCUMENT_WRITEBACK_INSERT_AFTER_UNSUPPORTED`。运行时本阶段填了才写入素材清单 `document.writeback_insert_after_text`
+  并计入清单哈希；没填时不带这个字段，不传空字符串。剪辑包遇到它没有与 `writeback_anchor_text` 一起出现、为空或超过
+  512 字时报 `source_manifest_invalid`，Taskboard 的素材清单校验同样拒绝。
 - 页面：所选包是本模板时，「素材与阶段」每个阶段有“成片回写目录标题”；包支持时初审修改、终审修改的“剪辑意见目录标题”
   只读，显示上一阶段的回写标题；包不支持时回写标题输入框置灰，提示“当前剪辑包版本按固定标题回写”。
+  回写标题下方是可选的“新建时插在哪个目录下方”，包没声明 `document_writeback_insert_after` 时置灰。
 - 已启用的学科升级后要补填回写标题并重新启用，才会改用新行为；在途任务使用已冻结的学科版本，不受影响。

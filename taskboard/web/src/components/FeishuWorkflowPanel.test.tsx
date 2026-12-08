@@ -3051,5 +3051,37 @@ describe("document_edit_zip write-back headings", () => {
     expect(screen.getAllByText("当前剪辑包版本按固定标题回写").length).toBeGreaterThan(0);
     expect((screen.getByRole("textbox", { name: "初审修改剪辑意见目录标题" }) as HTMLInputElement).readOnly).toBe(false);
     expect((screen.getByRole("button", { name: "启用" }) as HTMLButtonElement).title).not.toContain("成片回写目录标题");
+    expect((screen.getByRole("textbox", { name: "初稿新建时插在哪个目录下方" }) as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("greys out where a missing heading is created when the package cannot place it", async () => {
+    setup(["document_writeback_anchor"]);
+    await screen.findByText("草稿版本 2");
+    selectSubjectSettingsTab("素材与阶段");
+    expect((screen.getByRole("textbox", { name: "初稿成片回写目录标题" }) as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByRole("textbox", { name: "初稿新建时插在哪个目录下方" }) as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("saves where a missing heading is created and checks it against the stage's heading", async () => {
+    setup(["document_writeback_anchor", "document_writeback_insert_after"]);
+    await screen.findByText("草稿版本 2");
+    selectSubjectSettingsTab("素材与阶段");
+    const insertAfter = screen.getByRole("textbox", { name: "初稿新建时插在哪个目录下方" }) as HTMLInputElement;
+    expect(insertAfter.disabled).toBe(false);
+    fireEvent.change(insertAfter, { target: { value: "二、录屏" } });
+    expect(await screen.findByText("初稿的新建位置需要先填写成片回写目录标题")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "初稿成片回写目录标题" }), { target: { value: "二、录屏" } });
+    expect(await screen.findByText("初稿的新建位置不能和成片回写目录标题相同")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "初稿成片回写目录标题" }), { target: { value: "三、视频初审" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+    await screen.findByText("草稿版本 3");
+    let saved = vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[0][3] as FeishuSubjectConfig;
+    expect(saved.stages!.initial.documentWriteback).toEqual({ anchorText: "三、视频初审", insertAfterText: "二、录屏" });
+
+    fireEvent.change(screen.getByRole("textbox", { name: "初稿新建时插在哪个目录下方" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+    await screen.findByText("草稿版本 4");
+    saved = vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[1][3] as FeishuSubjectConfig;
+    expect(saved.stages!.initial.documentWriteback).toEqual({ anchorText: "三、视频初审" });
   });
 });

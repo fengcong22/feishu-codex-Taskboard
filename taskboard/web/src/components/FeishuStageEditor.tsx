@@ -52,7 +52,7 @@ export interface FeishuStageValue {
   };
   artifactTargetPath?: string | null;
   nameSuffix: string;
-  documentWriteback?: { anchorText: string } | null;
+  documentWriteback?: { anchorText: string; insertAfterText?: string } | null;
 }
 
 /**
@@ -62,10 +62,19 @@ export interface FeishuStageValue {
  */
 export interface FeishuStageWritebackProps {
   supported: boolean;
+  /** The package can create a missing heading after one the subject names (insertAfterText). */
+  insertAfterSupported?: boolean;
   previousAnchor?: string | null;
 }
 
 export const DOCUMENT_WRITEBACK_INPUT = "document_writeback_anchor";
+export const DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT = "document_writeback_insert_after";
+
+/** Both texts as typed; null once both are empty, and no insertAfterText key while it is empty. */
+function writebackValue(anchorText: string, insertAfterText: string): FeishuStageValue["documentWriteback"] {
+  if (!anchorText && !insertAfterText) return null;
+  return { anchorText, ...(insertAfterText ? { insertAfterText } : {}) };
+}
 const WRITEBACK_STAGE_ORDER: FeishuStageId[] = ["initial", "first_review", "final_review"];
 
 /** A revision stage reads its comments under the previous stage's write-back heading. */
@@ -413,10 +422,34 @@ export function FeishuStageEditor({
               disabled={disabled || !documentWriteback.supported}
               maxLength={512}
               placeholder={documentWriteback.supported ? STAGE_WRITEBACK_PLACEHOLDERS[stageId] : "当前剪辑包版本按固定标题回写"}
-              onChange={(event) => update({ documentWriteback: event.target.value ? { anchorText: event.target.value } : null })}
+              onChange={(event) => update({
+                documentWriteback: writebackValue(event.target.value, value.documentWriteback?.insertAfterText ?? ""),
+              })}
             />
           </label>
-          {!documentWriteback.supported && <small>当前剪辑包版本按固定标题回写</small>}
+          {documentWriteback.supported
+            ? <small>文档里没有这个标题时，剪辑包会按原文字新建，不自动编号</small>
+            : <small>当前剪辑包版本按固定标题回写</small>}
+          <label>
+            <span>新建时插在哪个目录下方</span>
+            <input
+              aria-label={`${label}新建时插在哪个目录下方`}
+              value={value.documentWriteback?.insertAfterText ?? ""}
+              disabled={disabled || !documentWriteback.supported || !documentWriteback.insertAfterSupported}
+              maxLength={512}
+              placeholder={documentWriteback.supported && documentWriteback.insertAfterSupported
+                ? "可选，填文档里已有的标题"
+                : "当前剪辑包版本不支持"}
+              onChange={(event) => update({
+                documentWriteback: writebackValue(value.documentWriteback?.anchorText ?? "", event.target.value),
+              })}
+            />
+          </label>
+          {documentWriteback.supported && documentWriteback.insertAfterSupported && <small>
+            {stageId === "initial"
+              ? "不填时插在原片所在章节末尾；原片不在文档里时插在“节点 / 上线”之前"
+              : "不填时插在上一阶段回写标题那一节的末尾"}
+          </small>}
         </div>}
       </div>
 

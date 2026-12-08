@@ -624,10 +624,15 @@ export function normalizeStage(value, metadata = {}, stageId = "stage") {
 function documentWriteback(value, name) {
   if (value === undefined || value === null) return {};
   const input = plainObject(value, name);
-  assertKnownKeys(input, new Set(["anchorText"]), name);
+  assertKnownKeys(input, new Set(["anchorText", "insertAfterText"]), name);
   const anchorText = nonEmptyString(input.anchorText, `${name}.anchorText`);
   if ([...anchorText].length > DOCUMENT_WRITEBACK_MAX_CHARS) fail(`${name}.anchorText is too long`);
-  return { documentWriteback: { anchorText } };
+  if (input.insertAfterText === undefined) return { documentWriteback: { anchorText } };
+  // The existing heading a missing anchor heading is created after; optional.
+  const insertAfterText = nonEmptyString(input.insertAfterText, `${name}.insertAfterText`);
+  if ([...insertAfterText].length > DOCUMENT_WRITEBACK_MAX_CHARS) fail(`${name}.insertAfterText is too long`);
+  if (insertAfterText === anchorText) fail(`${name}.insertAfterText must differ from anchorText`);
+  return { documentWriteback: { anchorText, insertAfterText } };
 }
 
 function normalizeStages(value, statusField, reviewStatusField = statusField) {

@@ -1,6 +1,9 @@
 # 审核文档回写位置（设计草案）
 
-状态：已实现（2026-12-03）：剪辑包 fengcong22/auto-cut-autoedit#27，Taskboard 见对应 PR。涉及 Taskboard 与 auto-cut-autoedit（`document_edit_zip`）两个仓库。Lite（`document_draft_zip`）不写审核文档，不受影响。
+状态：已实现（2026-12-03）：剪辑包 fengcong22/auto-cut-autoedit#27，Taskboard 见对应 PR。
+2026-12-08 修订：找不到回写标题时改为新建，并可配置新建位置（剪辑包 fengcong22/auto-cut-autoedit#66），见第 8 节；下文第 2、4、6、7 节中原先“找不到就阻断”的描述以第 8 节为准。
+
+涉及 Taskboard 与 auto-cut-autoedit（`document_edit_zip`）两个仓库。Lite（`document_draft_zip`）不写审核文档，不受影响。
 
 ## 1. 现状与问题
 
@@ -25,7 +28,7 @@ autoedit 每轮剪完后，会在课程的飞书审核文档里插入一个“�
   - 理由：剪辑包靠自己写入的版本组区分轮次，只读最新版本组下方的意见。读写在同一章节，才不会把往轮意见重复读入，也不需要老师另起小标题。
   - 曾考虑把“回写标题”和“下一阶段审核意见标题”分开配置，已撤回（2026-12-03）。
 - 写回位置冻结进学科版本、写进素材清单、计入清单哈希。
-- 剪辑包只按配置的标题精确定位，找不到或不唯一就阻断；不新建章节，不做前缀匹配，不猜位置。
+- 剪辑包只按配置的标题精确定位，不做前缀匹配；不唯一就阻断。找不到时按第 8 节的规则新建（2026-12-08 起；原为阻断）。
 - 旧剪辑包、旧学科版本、在途任务的行为完全不变。
 
 ## 3. Taskboard 侧
@@ -88,8 +91,8 @@ autoedit 每轮剪完后，会在课程的飞书审核文档里插入一个“�
 1. `PACKAGE-MANIFEST.json` 的 `interface` 增加 `"inputs": ["document_writeback_anchor"]`。
 2. `taskboard.load_manifest`：`document` 改为 `_exact(..., {"field_id", "url"}, optional={"writeback_anchor_text"})`，并校验为非空、不超过 512 字符的字符串。
 3. 素材清单带了 `writeback_anchor_text` 时：
-   - **写回**：`write_group`、`_locate_group`（中断后接续写入）都按 `anchor_section` 的规则定位这个标题：精确匹配，失败时去掉编号再匹配一次；没有或不唯一就报 `feishu_write_anchor_missing` / `feishu_write_anchor_ambiguous`，不写入任何块。报错信息写明缺少哪个标题。
-   - **不新建章节**：跳过 `ensure_sections`。
+   - **写回**：`write_group`、`_locate_group`（中断后接续写入）都按 `anchor_section` 的规则定位这个标题：精确匹配，失败时去掉编号再匹配一次；不唯一就报 `feishu_write_anchor_ambiguous`，不写入任何块；没有时按第 8 节新建（参照标题缺失时报 `feishu_write_anchor_missing`）。报错信息写明是哪个标题。
+   - **不走 `ensure_sections` 猜位置**：找不到标题时按第 8 节的参照标题规则新建（2026-12-08 起；原为不新建）。
    - **初审、终审轮读意见**：用 `sources.review.anchor_text` 定位章节，代替 `COMMENTS_FOR`。章节内的取法沿用现有逻辑：有本课程已写入的版本组时，只读最新版本组下方、到下一个更旧版本组或章节结尾之间的内容；还没有版本组时（例如上一轮是人工处理的），读整个章节。
    - **接续写入的保护**：`feishu-blocks.json` 中每个版本组额外记录写入时的 `anchor_text`。接续写入时如果锚点和记录的不一致，就阻断，不在新位置重复写。
 4. 素材清单没带这个字段时，保持现有的 `SECTION_FOR` / `COMMENTS_FOR` / `ensure_sections` 行为不变。
@@ -122,8 +125,8 @@ autoedit 每轮剪完后，会在课程的飞书审核文档里插入一个“�
 **剪辑包**
 
 - 锚点命中时写入正确章节。
-- 锚点缺失、歧义时阻断，且文档不变。
-- 带锚点时不新建章节。
+- 锚点歧义、参照标题缺失或歧义时阻断，且文档不变。
+- 带锚点且找不到时按第 8 节新建；参照标题缺失或不唯一时阻断。
 - 初审轮按 `sources.review.anchor_text` 读意见：有版本组时只读最新版本组下方，没有时读整个章节。
 - 接续写入时锚点变化会阻断。
 - 不带字段时回归到现有行为。
@@ -132,4 +135,19 @@ autoedit 每轮剪完后，会在课程的飞书审核文档里插入一个“�
 
 1. 每个阶段只配置一个成片回写目录标题；初审修改、终审修改的意见从上一阶段回写位置读取，由 Taskboard 推导。
 2. 剪辑包支持时强制填写回写标题。
-3. 文档里找不到目标标题时直接阻断，不自动新建。
+3. ~~文档里找不到目标标题时直接阻断，不自动新建。~~ 2026-12-08 改为新建，见第 8 节。
+
+## 8. 找不到回写标题时新建（2026-12-08）
+
+剪辑包 fengcong22/auto-cut-autoedit#66。
+
+- 文档里没有本阶段的回写标题时，剪辑包新建这个标题：文字与配置完全一样，不自动编号；插在参照标题那一节的末尾，与参照标题同级。
+- 参照标题按顺序取：
+  1. 本阶段配置的“新建时插在哪个目录下方”（`documentWriteback.insertAfterText` → 素材清单 `document.writeback_insert_after_text`）；
+  2. 没配置时：初审修改、终审修改用上一阶段的回写标题；初稿用原片所在章节（原片来源为 `docx_section` 时）；
+  3. 初稿原片不在文档里时：插在顶级标题的最后，“节点 / 上线”之前。
+- 仍然阻断：回写标题有多个同名（`feishu_write_anchor_ambiguous`）；参照标题找不到（`feishu_write_anchor_missing`）；参照标题有多个（`feishu_write_anchor_ambiguous`）。
+- 能力声明：剪辑包 `interface.inputs` 为 `["document_writeback_anchor", "document_writeback_insert_after"]`。只声明前者的包仍可新建标题（按第 2、3 条取参照标题），但学科不能填写新建位置：页面置灰，启用报 `DOCUMENT_WRITEBACK_INSERT_AFTER_UNSUPPORTED`。
+- 学科配置：`documentWriteback: { "anchorText": "视频初审", "insertAfterText": "二、录屏" }`。`insertAfterText` 可选，只能与 `anchorText` 一起出现；去首尾空格后非空、最长 512 字；不能与本阶段的 `anchorText` 相同。Taskboard 与 Bridge 的 `src/workflow-config.mjs` 都校验。
+- 素材清单：本阶段填了才写入 `document.writeback_insert_after_text` 并计入清单哈希；没填时不带该字段，不传空字符串。剪辑包遇到该字段没有与 `writeback_anchor_text` 一起出现、为空或超过 512 字时报 `source_manifest_invalid`。
+- `writeback_anchor_text` 与 `sources.review.anchor_text` 的语义和校验不变；包没声明 `document_writeback_anchor` 时行为不变。
