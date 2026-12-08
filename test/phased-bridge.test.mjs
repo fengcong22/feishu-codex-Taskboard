@@ -298,6 +298,16 @@ test("controlled context strips copy-link attribution from trusted Docx and Wiki
   ]), [docxUrl, wikiUrl]);
 });
 
+test("controlled context strips the hints of a Wiki page copied and renamed in place", async () => {
+  // 2026-12-08 高中英语 task 18498a38: the PMO cell held this link and the run was blocked as
+  // document_link_missing.
+  const wikiUrl = "https://guanghe.feishu.cn/wiki/MLKFw67HuitKFdk8fQ3cnEkBnMg";
+  assert.deepEqual(await readDocumentLinks([
+    { link: `${wikiUrl}?create_from=copy_within_wiki&renamingWikiNode=true`, text: "示例逐字稿" },
+  ]), [wikiUrl]);
+  assert.deepEqual(await readDocumentLinks(`${wikiUrl}?renamingWikiNode=true&from=from_copylink`), [wikiUrl]);
+});
+
 test("controlled context strips combined navigation and attribution hints in either order", async () => {
   const docxUrl = "https://guanghe.feishu.cn/docx/CombinedHints";
   for (const query of [
@@ -325,6 +335,8 @@ test("controlled context rejects unknown, empty or duplicate document-link query
     `${docxUrl}?from=from_copylink&from=from_share`,
     `${docxUrl}?pre_pathname=`,
     `${docxUrl}?pre_pathname=%2Fdrive%2F&pre_pathname=%2Fwiki%2F`,
+    `${docxUrl}?create_from=`,
+    `${docxUrl}?renamingWikiNode=true&renamingWikiNode=false`,
     `${docxUrl}?from=from_copylink&download=1`,
     `${docxUrl}?from=from_copylink&redirect=https%3A%2F%2Fevil.example`,
     `${docxUrl}?from=from_copylink#section`,
