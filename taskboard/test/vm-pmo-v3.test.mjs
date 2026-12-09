@@ -164,6 +164,8 @@ test("AI intent session runs in the run directory with the package prompt and no
   assert.ok(!seen.prompt.includes("Set-Location E:\\pkg"));
   assert.match(seen.prompt, /PYTHONPATH/u);
   assert.match(seen.prompt, /不要 Set-Location/u);
+  assert.match(seen.prompt, /不要打印整份/u);
+  assert.match(seen.prompt, /sheet\.png/u);
   assert.ok(seen.prompt.includes("包仓库：E:\\pkg"));
   assert.equal(await readFile(path.join(sessionDir, "report.txt"), "utf8"), "报告");
   assert.equal(JSON.parse(await readFile(path.join(sessionDir, "outcome.json"), "utf8")).outcome, "completed");
