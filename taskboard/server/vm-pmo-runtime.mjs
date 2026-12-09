@@ -401,7 +401,7 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
         return {...row,packageIdentity,subject};
       } catch {throw fail("VM_PMO_BINDING_INVALID");}
     };
-    const approval = Object.fromEntries(["lookup","lookupTaskRun","enqueue","wake"].map(method => [method,async (...args) => {
+    const approval = Object.fromEntries(["lookup","lookupTaskRun","listReusable","enqueue","wake"].map(method => [method,async (...args) => {
       const adapter = createVmTaskDownloadAdapter(await getDownloads());
       return adapter[method]?.(...args) ?? null;
     }]));

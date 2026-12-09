@@ -71,12 +71,22 @@ export function createVmTaskDownloadBindings({ database, approval, resolveReques
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`);
+  // A task that reuses an earlier verified download records that job here, never in approval_job_id:
+  // the unique approval index still keeps one application from being claimed by two tasks.
+  if (!db.prepare("PRAGMA table_info(vm_task_download_bindings)").all()
+    .some((column) => column.name === "reused_job_id")) {
+    db.exec("ALTER TABLE vm_task_download_bindings ADD COLUMN reused_job_id TEXT");
+  }
   const select = db.prepare("SELECT * FROM vm_task_download_bindings WHERE task_id = ?");
   const insert = db.prepare(`INSERT INTO vm_task_download_bindings
     (task_id, run_id, identity_sha256, request_sha256, request_json, approval_job_id, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`);
   const link = db.prepare(`UPDATE vm_task_download_bindings SET approval_job_id = ?, updated_at = ?
-    WHERE task_id = ? AND approval_job_id IS NULL AND identity_sha256 = ? AND request_sha256 = ?`);
+    WHERE task_id = ? AND approval_job_id IS NULL AND reused_job_id IS NULL
+      AND identity_sha256 = ? AND request_sha256 = ?`);
+  const reuse = db.prepare(`UPDATE vm_task_download_bindings SET reused_job_id = ?, updated_at = ?
+    WHERE task_id = ? AND approval_job_id IS NULL AND reused_job_id IS NULL
+      AND identity_sha256 = ? AND request_sha256 = ?`);
   const approvalOwner = db.prepare(`SELECT task_id FROM vm_task_download_bindings
     WHERE approval_job_id = ? AND task_id <> ? LIMIT 1`);
   const duplicateApprovals = db.prepare(`SELECT approval_job_id FROM vm_task_download_bindings
@@ -115,13 +125,50 @@ export function createVmTaskDownloadBindings({ database, approval, resolveReques
       request = validateVmApprovalRequest(JSON.parse(row.request_json));
       if (row.request_sha256 !== digest(request) || !/^[a-f0-9]{64}$/u.test(row.identity_sha256)
         || typeof row.run_id !== "string" || !row.run_id || (row.approval_job_id !== null
-          && (typeof row.approval_job_id !== "string" || !row.approval_job_id))) fail("VM_TASK_BINDING_INVALID");
+          && (typeof row.approval_job_id !== "string" || !row.approval_job_id))
+        || (row.reused_job_id != null && (typeof row.reused_job_id !== "string" || !row.reused_job_id
+          || row.approval_job_id !== null))) fail("VM_TASK_BINDING_INVALID");
     } catch { fail("VM_TASK_BINDING_INVALID"); }
     return { row, request };
   }
   function summary(row, request) {
+    const reused = typeof row.reused_job_id === "string" && row.reused_job_id !== "";
     return { taskId: row.task_id, runId: row.run_id, vmid: request.vmid,
-      approvalJobId: row.approval_job_id, createdAt: row.created_at, updatedAt: row.updated_at };
+      approvalJobId: row.approval_job_id ?? (reused ? row.reused_job_id : null),
+      ...(reused ? { sourceReuse: true } : {}),
+      createdAt: row.created_at, updatedAt: row.updated_at };
+  }
+  /** Finished downloads of this VMID on this machine; an adapter without the method offers none. */
+  async function reusableCandidates(vmid) {
+    if (typeof approval.listReusable !== "function") return [];
+    const list = await approval.listReusable(vmid);
+    return Array.isArray(list) ? list : [];
+  }
+  /** The re-verified acquisition of an earlier approved download, or null when it no longer holds. */
+  async function verifiedReuse(candidate, vmid) {
+    if (!candidate || typeof candidate.id !== "string" || !candidate.id || candidate.vmid !== vmid
+      || typeof candidate.application_id !== "string" || !candidate.application_id
+      || typeof candidate.instance_code !== "string" || !candidate.instance_code
+      || typeof candidate.acquisition?.receipt_path !== "string") return null;
+    let verified;
+    try {
+      verified = await verifyAcquisition(candidate.acquisition.receipt_path, {
+        vmid, applicationId: candidate.application_id, instanceCode: candidate.instance_code,
+      });
+    } catch { return null; }
+    if (verified?.vmid_binding !== "vm_api_verified" || ["receipt_path", "path", "sha256", "bytes", "duration_ms"]
+      .some((key) => verified[key] !== candidate.acquisition[key])) return null;
+    return verified;
+  }
+  function adoptReuse(taskId, binding, jobId) {
+    const timestamp = now();
+    if (!Number.isSafeInteger(timestamp) || timestamp < 0) fail("VM_TASK_BINDING_INVALID");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = reuse.run(jobId, timestamp, taskId, binding.row.identity_sha256, binding.row.request_sha256);
+      if (result.changes !== 1) fail("VM_TASK_BINDING_CONFLICT");
+      db.exec("COMMIT");
+    } catch (error) { db.exec("ROLLBACK"); throw error; }
   }
   function currentIdentity(taskId, allowStarted = false) {
     const task = database.getTask(taskId);
@@ -263,6 +310,8 @@ export function createVmTaskDownloadBindings({ database, approval, resolveReques
     },
     async reconcile(taskId) {
       let binding = await checked(taskId);
+      // Already reusing an earlier verified download: never apply again for this task/run.
+      if (binding.row.reused_job_id) return summary(binding.row, binding.request);
       const taskRunJobId = vmApprovalJobIdForTaskRun(taskId, binding.row.run_id);
       let job = await approval.lookup({ requestFingerprint: binding.row.request_sha256,
         jobId: binding.row.approval_job_id ?? taskRunJobId });
@@ -284,6 +333,16 @@ export function createVmTaskDownloadBindings({ database, approval, resolveReques
               if (!job) fail("VM_TASK_APPROVAL_JOB_MISSING");
             }
           }
+        }
+      }
+      // Before a new application: this lesson may already have an approved, verified download.
+      if (!job && !binding.row.approval_job_id) {
+        for (const candidate of await reusableCandidates(binding.request.vmid)) {
+          if (!await verifiedReuse(candidate, binding.request.vmid)) continue;
+          binding = await checked(taskId);
+          adoptReuse(taskId, binding, candidate.id);
+          binding = read(taskId);
+          return summary(binding.row, binding.request);
         }
       }
       if (!job) {
@@ -316,6 +375,15 @@ export function createVmTaskDownloadBindings({ database, approval, resolveReques
     async status(taskId) {
       let binding = await checked(taskId, true);
       let recoveredAcquisition = null;
+      if (binding.row.reused_job_id) {
+        // Re-verify the reused receipt and source hash every time; a moved or edited file stops the run.
+        const candidate = (await reusableCandidates(binding.request.vmid))
+          .find((item) => item?.id === binding.row.reused_job_id);
+        const verified = await verifiedReuse(candidate, binding.request.vmid);
+        if (!verified) fail("VM_TASK_ACQUISITION_INVALID");
+        await checked(taskId, true);
+        return { ...summary(binding.row, binding.request), status: "ready", acquisition: verified };
+      }
       if (!binding.row.approval_job_id) return { ...summary(binding.row, binding.request), status: "reserved" };
       let job = await approval.lookup({ requestFingerprint: binding.row.request_sha256,
         jobId: binding.row.approval_job_id });

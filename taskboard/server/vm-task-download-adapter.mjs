@@ -10,6 +10,9 @@ export function createVmTaskDownloadAdapter(downloads) {
     ...(typeof downloads.lookupTaskRun === "function"
       ? { lookupTaskRun: (input) => downloads.lookupTaskRun(input) }
       : {}),
+    ...(typeof downloads.listReusableForVmid === "function"
+      ? { listReusable: (vmid) => downloads.listReusableForVmid(vmid) }
+      : {}),
     enqueue: (input, scope) => downloads.enqueueForTask(input, scope),
     wake: () => downloads.wake(),
   };
