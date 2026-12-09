@@ -11,7 +11,8 @@ import { validateVmPmoInput } from "../server/vm-pmo-result-validator.mjs";
 import { createVmPmoAiIntentRunner, isVmPmoAiProviderFailure, vmPmoAiEnvironment } from "../server/vm-pmo-ai-intent.mjs";
 import { packageWorkflowFromManifest } from "../shared/feishu-package-workflow.mjs";
 import { AI_INTENT_SCOPE_VIOLATION, AI_PROVIDER_FAILED, AI_TOOLS_UNAVAILABLE, runVmPmoDriver } from "../server/vm-pmo-v3-driver.mjs";
-import { checkVmPmoAiTools, defaultVmPmoAiToolDir, resolveVmPmoAiTimeoutMs, VM_PMO_AI_ENCODING_RULES,
+import { checkVmPmoAiTools, defaultVmPmoAiToolDir, isVmPmoAiReconnectNotice, resolveVmPmoAiTimeoutMs,
+  runCodexSession, VM_PMO_AI_ENCODING_RULES,
   VM_PMO_AI_SESSION_ISOLATION,
   VM_PMO_AI_TIMEOUT_MS } from "../server/vm-pmo-ai-session.mjs";
 import { AI_INTENT_TIMEOUT_MS } from "../server/vm-pmo-ai-intent.mjs";
@@ -170,6 +171,33 @@ test("AI intent session runs in the run directory with the package prompt and no
   assert.equal(await readFile(path.join(sessionDir, "report.txt"), "utf8"), "报告");
   assert.equal(JSON.parse(await readFile(path.join(sessionDir, "outcome.json"), "utf8")).outcome, "completed");
   assert.deepEqual(Object.keys(vmPmoAiEnvironment({ JIRA_TOKEN: "x", HOME: "h" })), ["HOME", "PYTHONUTF8", "PYTHONIOENCODING"]);
+});
+
+test("a reconnect notice is progress, not a failed turn", async t => {
+  // Codex emits `error` events while it retries a dropped stream and then finishes the turn. Counting
+  // one of those as the turn failing blocked a real run on 2026-12-09 that exited 0 with its intent.
+  const notice = { type: "error", message: "Reconnecting... 1/5 (stream disconnected before completion: stream closed before response.completed)" };
+  assert.equal(isVmPmoAiReconnectNotice(notice), true);
+  assert.equal(isVmPmoAiReconnectNotice({ type: "error", message: "  Reconnecting... 2/5 (stream closed)  " }), true);
+  // Anything that is not that notice keeps the session failed, including a plain error and a turn.failed.
+  for (const event of [null, undefined, {}, { type: "error" }, { type: "error", message: "" },
+    { type: "error", message: "stream error: connection reset" },
+    { type: "error", message: "Reconnecting..." },
+    { type: "error", message: "Reconnecting... 1/5" },
+    { type: "item.completed", item: { type: "error", message: "Reconnecting... 1/5 (x)" } },
+    { type: "turn.failed", error: { message: "Reconnecting... 1/5 (x)" } }])
+    assert.equal(isVmPmoAiReconnectNotice(event), false, JSON.stringify(event));
+  const outcome = async (events, exitCode) => {
+    const { sessionDir } = await sessionFixture(t);
+    const { spawnTurn } = fakeTurn({ events, exitCode });
+    return (await runCodexSession({ executable: "codex.exe", args: [], prompt: "p", env: {}, sessionDir,
+      timeoutMs: 5_000, spawnTurn })).outcome;
+  };
+  assert.equal(await outcome([notice, { type: "turn.completed" }], 0), "completed");
+  // A session that really stopped still fails however many notices preceded the stop.
+  assert.equal(await outcome([notice, { type: "turn.failed", error: { message: "boom" } }], 0), "failed");
+  assert.equal(await outcome([notice], 1), "failed");
+  assert.equal(await outcome([{ type: "error", message: "stream error: connection reset" }], 0), "failed");
 });
 
 test("AI intent session is stopped at its deadline and reported as a timeout", async t => {
