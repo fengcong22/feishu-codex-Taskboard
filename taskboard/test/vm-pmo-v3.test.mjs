@@ -139,7 +139,8 @@ test("AI intent session runs in the run directory with the package prompt and no
   const { seen, spawnTurn } = fakeTurn({ events: [{ type: "thread.started", thread_id: "thread-1" },
     { type: "item.completed", item: { type: "agent_message", text: "报告" } }] });
   const runner = createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn,
-    environment: { PATH: "p", USERPROFILE: "u", FEISHU_APP_SECRET: "s", CODEX_FEISHU_BRIDGE_SECRET: "b", VM_TOKEN: "v" } });
+    environment: { PATH: "p", USERPROFILE: "u", FEISHU_APP_SECRET: "s", CODEX_FEISHU_BRIDGE_SECRET: "b", VM_TOKEN: "v",
+      PythonPath: "E:\\elsewhere" } });
   const spawned = [];
   const result = await runner.run({ context, packageRoot: "E:\\pkg", pythonPath: "C:\\py.exe", sessionDir,
     onSpawn: evidence => { spawned.push(evidence); } });
@@ -150,10 +151,14 @@ test("AI intent session runs in the run directory with the package prompt and no
   assert.ok(!seen.args.includes("danger-full-access"));
   assert.ok(seen.args.includes('approval_policy="never"'));
   assert.equal(seen.args[seen.args.indexOf("sandbox_workspace_write.network_access=false") - 1], "-c");
-  assert.deepEqual(Object.keys(seen.env).sort(), ["PATH", "USERPROFILE"]);
+  // The package is importable from the run directory, so the session never changes directory.
+  assert.deepEqual(Object.keys(seen.env).sort(), ["PATH", "PYTHONPATH", "USERPROFILE"]);
+  assert.equal(seen.env.PYTHONPATH, "E:\\pkg");
   assert.match(seen.prompt, /edit-intent\.json/u);
   assert.match(seen.prompt, /不运行 render/u);
-  assert.ok(seen.prompt.includes("Set-Location E:\\pkg"));
+  assert.ok(!seen.prompt.includes("Set-Location E:\\pkg"));
+  assert.match(seen.prompt, /PYTHONPATH/u);
+  assert.match(seen.prompt, /不要 Set-Location/u);
   assert.ok(seen.prompt.includes("包仓库：E:\\pkg"));
   assert.equal(await readFile(path.join(sessionDir, "report.txt"), "utf8"), "报告");
   assert.equal(JSON.parse(await readFile(path.join(sessionDir, "outcome.json"), "utf8")).outcome, "completed");
