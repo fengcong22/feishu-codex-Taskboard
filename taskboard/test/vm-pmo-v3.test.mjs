@@ -11,7 +11,11 @@ import { validateVmPmoInput } from "../server/vm-pmo-result-validator.mjs";
 import { createVmPmoAiIntentRunner, isVmPmoAiProviderFailure, vmPmoAiEnvironment } from "../server/vm-pmo-ai-intent.mjs";
 import { packageWorkflowFromManifest } from "../shared/feishu-package-workflow.mjs";
 import { AI_INTENT_SCOPE_VIOLATION, AI_PROVIDER_FAILED, AI_TOOLS_UNAVAILABLE, runVmPmoDriver } from "../server/vm-pmo-v3-driver.mjs";
-import { checkVmPmoAiTools, defaultVmPmoAiToolDir } from "../server/vm-pmo-ai-session.mjs";
+import { checkVmPmoAiTools, defaultVmPmoAiToolDir, resolveVmPmoAiTimeoutMs, VM_PMO_AI_SESSION_ISOLATION,
+  VM_PMO_AI_TIMEOUT_MS } from "../server/vm-pmo-ai-session.mjs";
+import { AI_INTENT_TIMEOUT_MS } from "../server/vm-pmo-ai-intent.mjs";
+import { QA_REVIEW_TIMEOUT_MS } from "../server/vm-pmo-qa-review.mjs";
+import { resolveVmDownloadConfig } from "../server/vm-download-config.mjs";
 
 const sha = value => createHash("sha256").update(value).digest("hex");
 const V3_INTERFACE = { workflowTemplate: { id: "vm_pmo_review_video", version: 1 },
@@ -173,6 +177,75 @@ test("AI intent session is stopped at its deadline and reported as a timeout", a
   assert.equal(result.outcome, "timeout");
   assert.ok(seen.child);
   assert.equal(JSON.parse(await readFile(path.join(sessionDir, "outcome.json"), "utf8")).timeout_ms, 20);
+});
+
+test("AI steps default to 25 minutes and take a configured deadline or refuse an invalid one", async t => {
+  assert.equal(VM_PMO_AI_TIMEOUT_MS, 25 * 60 * 1000);
+  assert.equal(AI_INTENT_TIMEOUT_MS, VM_PMO_AI_TIMEOUT_MS);
+  assert.equal(QA_REVIEW_TIMEOUT_MS, VM_PMO_AI_TIMEOUT_MS);
+  for (const unset of [undefined, null, ""]) assert.equal(resolveVmPmoAiTimeoutMs(unset), VM_PMO_AI_TIMEOUT_MS);
+  assert.equal(resolveVmPmoAiTimeoutMs("1800000"), 1_800_000);
+  assert.equal(resolveVmPmoAiTimeoutMs(" 2400000 "), 2_400_000);
+  assert.equal(resolveVmPmoAiTimeoutMs(900_000), 900_000);
+  assert.equal(resolveVmPmoAiTimeoutMs("2147483647"), 2_147_483_647);
+  for (const bad of ["0", "-1", "1.5", "25m", "1e6", "2147483648", "0x10", "abc", 0, -5, 1.5, true, {}])
+    assert.equal(resolveVmPmoAiTimeoutMs(bad), null, String(bad));
+  // The service reads both deadlines from .env.local, next to CODEX_VM_PMO_AI_MODEL.
+  const root = await mkdtemp(path.join(os.tmpdir(), "vm-v3-config-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const envFile = path.join(root, ".env.local");
+  await writeFile(envFile, ["CODEX_VM_PMO_AI_TIMEOUT_MS=1800000", "CODEX_VM_PMO_QA_REVIEW_TIMEOUT_MS=1200000", ""].join("\n"));
+  const config = resolveVmDownloadConfig({ dataDirectory: root, environment: {}, envFile });
+  assert.deepEqual([config.vmPmoAiTimeoutMs, config.vmPmoQaReviewTimeoutMs], ["1800000", "1200000"]);
+  assert.equal(resolveVmDownloadConfig({ dataDirectory: root, environment: {} }).vmPmoAiTimeoutMs, undefined);
+  // The runners record the deadline they were given and keep the default otherwise.
+  const { sessionDir, context } = await sessionFixture(t);
+  const runner = createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test",
+    spawnTurn: fakeTurn({ events: [] }).spawnTurn });
+  await runner.run({ context, packageRoot: "E:/pkg", pythonPath: "C:/py.exe", sessionDir });
+  assert.equal(JSON.parse(await readFile(path.join(sessionDir, "outcome.json"), "utf8")).timeout_ms, VM_PMO_AI_TIMEOUT_MS);
+});
+
+test("unattended sessions keep the Codex login but load none of the user's plugins or skills", async t => {
+  const { sessionDir, context } = await sessionFixture(t);
+  assert.deepEqual([...VM_PMO_AI_SESSION_ISOLATION], ["--disable", "plugins", "--disable", "apps",
+    "--disable", "skill_search", "-c", "skills.include_instructions=false"]);
+  const isolated = (args) => {
+    const at = args.indexOf(VM_PMO_AI_SESSION_ISOLATION[0]);
+    assert.equal(args[0], "exec");
+    assert.ok(at > 0 && at < args.indexOf("-m"), "isolation options belong to exec, before the model");
+    assert.deepEqual(args.slice(at, at + VM_PMO_AI_SESSION_ISOLATION.length), [...VM_PMO_AI_SESSION_ISOLATION]);
+    // The provider, key and login live in CODEX_HOME's config.toml and auth.json: keep loading them.
+    assert.ok(!args.includes("--ignore-user-config"));
+    assert.ok(!args.includes("--profile") && !args.includes("-p"));
+  };
+  const environment = { PATH: "p", CODEX_HOME: "C:/Users/u/.codex", USERPROFILE: "u" };
+  const fresh = fakeTurn({ events: [] });
+  await createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn: fresh.spawnTurn,
+    environment }).run({ context, packageRoot: "E:/pkg", pythonPath: "C:/py.exe", sessionDir });
+  isolated(fresh.seen.args);
+  assert.equal(fresh.seen.env.CODEX_HOME, environment.CODEX_HOME);
+
+  const resumed = fakeTurn({ events: [] });
+  const second = path.join(path.dirname(sessionDir), "session-resumed");
+  await mkdir(second);
+  await createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn: resumed.spawnTurn,
+    environment }).run({ context, packageRoot: "E:/pkg", pythonPath: "C:/py.exe", sessionDir: second,
+    resumeThreadId: "thread-old" });
+  isolated(resumed.seen.args);
+  assert.ok(resumed.seen.args.indexOf("skills.include_instructions=false") < resumed.seen.args.indexOf("resume"));
+
+  const { createVmPmoQaReviewRunner } = await import("../server/vm-pmo-qa-review.mjs");
+  const review = fakeTurn({ events: [] });
+  const third = path.join(path.dirname(sessionDir), "session-review");
+  await mkdir(third);
+  Object.assign(context, { qa_path: path.join(context.run_dir, "qa.json"),
+    qa_review_path: path.join(context.run_dir, "qa-review.json") });
+  await createVmPmoQaReviewRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn: review.spawnTurn,
+    environment }).run({ context, packageRoot: "E:/pkg", sessionDir: third, qaSha256: "b".repeat(64),
+    request: { schema: "auto-cut-slicing/qa-review-request", schema_version: 1, items: [] } });
+  isolated(review.seen.args);
+  assert.equal(review.seen.env.CODEX_HOME, environment.CODEX_HOME);
 });
 
 test("AI intent session failure and unconfigured model are explicit", async t => {

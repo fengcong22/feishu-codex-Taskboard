@@ -1,13 +1,15 @@
 import path from "node:path";
 
 import { spawnCodexTurn } from "./ai-chat-process.mjs";
-import { checkVmPmoAiTools, isVmPmoAiProviderFailure, readVmPmoAiProviderFailure, runCodexSession, vmPmoAiEnvironment }
+import { checkVmPmoAiTools, isVmPmoAiProviderFailure, readVmPmoAiProviderFailure, runCodexSession,
+  VM_PMO_AI_SESSION_ISOLATION, VM_PMO_AI_TIMEOUT_MS, vmPmoAiEnvironment }
   from "./vm-pmo-ai-session.mjs";
 
 /** Step 2 of VM/PMO v3: one unattended Codex session writes edit-intent.json for a run.
- * Decided 2026-11-17: 15 minutes, no automatic retry, and a timeout or a missing intent is a
- * block for a human to rerun; Taskboard never falls back to guessing with the fixed patterns. */
-export const AI_INTENT_TIMEOUT_MS = 15 * 60 * 1000;
+ * Decided 2026-11-17: one deadline (25 minutes by default since 2026-12-09, CODEX_VM_PMO_AI_TIMEOUT_MS),
+ * no automatic retry, and a timeout or a missing intent is a block for a human to rerun; Taskboard
+ * never falls back to guessing with the fixed patterns. */
+export const AI_INTENT_TIMEOUT_MS = VM_PMO_AI_TIMEOUT_MS;
 export const AI_INTENT_AGENT = "codex";
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const THREAD = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/u;
@@ -124,7 +126,7 @@ export function createVmPmoAiIntentRunner({ codexExecutable, model, environment 
     if (images.some((file) => typeof file !== "string" || !path.isAbsolute(file))) throw failure("VM_PMO_RUN_INPUT_INVALID");
     const prompt = buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, history, resumed: Boolean(resumeThreadId) });
     // Evidence commands are local; the session's own shell never needs the network.
-    const args = ["exec", "--json", "--color", "never", "--skip-git-repo-check", "-C", context.run_dir,
+    const args = ["exec", ...VM_PMO_AI_SESSION_ISOLATION, "--json", "--color", "never", "--skip-git-repo-check", "-C", context.run_dir,
       "-s", "workspace-write", "-c", 'approval_policy="never"',
       "-c", "sandbox_workspace_write.network_access=false", "-m", model,
       // Review rounds continue the previous round's conversation; images ride along as attachments.

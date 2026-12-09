@@ -2028,7 +2028,7 @@ export function TaskDetail({
                         <label>
                           <input type="checkbox" checked={allowVmPmoQaReviewSession}
                             onChange={(event) => setAllowVmPmoQaReviewSession(event.target.checked)} />
-                          {text("允许再启动一次无人值守 AI 会话（最长 15 分钟），重新查看这一轮的帧；成片和质检结果不变",
+                          {text("允许再启动一次无人值守 AI 会话（默认最长 25 分钟），重新查看这一轮的帧；成片和质检结果不变",
                             "Allow one more unattended AI session (up to 15 minutes) to re-read this round's frames; the video and QA result stay the same")}
                         </label>
                         <div className="vm-pmo-retry-actions">
@@ -2078,7 +2078,7 @@ export function TaskDetail({
                         <label>
                           <input type="checkbox" checked={allowVmPmoAiSession}
                             onChange={(event) => setAllowVmPmoAiSession(event.target.checked)} />
-                          {text("允许再启动一次无人值守 AI 会话（最长 15 分钟），复用本次的识别结果和证据",
+                          {text("允许再启动一次无人值守 AI 会话（默认最长 25 分钟），复用本次的识别结果和证据",
                             "Allow one more unattended AI session (up to 15 minutes) reusing this attempt's transcript and evidence")}
                         </label>
                         <div className="vm-pmo-retry-actions">

@@ -2,14 +2,15 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { spawnCodexTurn } from "./ai-chat-process.mjs";
-import { runCodexSession, vmPmoAiEnvironment } from "./vm-pmo-ai-session.mjs";
+import { runCodexSession, VM_PMO_AI_SESSION_ISOLATION, VM_PMO_AI_TIMEOUT_MS, vmPmoAiEnvironment }
+  from "./vm-pmo-ai-session.mjs";
 
 /** Step 6 of VM/PMO v3: one unattended Codex session reads the frames QA exported for its picture
- * items and writes qa-review.json. Same decisions as the intent step (2026-11-17): 15 minutes, no
- * automatic retry, and a timeout or a missing review is a block, never "assume the frames are fine".
+ * items and writes qa-review.json. Same decisions as the intent step (2026-11-17): one deadline
+ * (25 minutes by default, CODEX_VM_PMO_QA_REVIEW_TIMEOUT_MS), no automatic retry, and a timeout or a missing review is a block, never "assume the frames are fine".
  * The package merges the answers itself (`vm_pmo qa-review`); Taskboard checks that the session kept
  * its boundary and that the package's receipt binds the reviewed report. */
-export const QA_REVIEW_TIMEOUT_MS = 15 * 60 * 1000;
+export const QA_REVIEW_TIMEOUT_MS = VM_PMO_AI_TIMEOUT_MS;
 export const QA_REVIEW_AGENT = "codex";
 // Frames ride along as `-i` attachments; past this many the prompt lists the rest by absolute path
 // for the session's own image tool, so a long video does not blow up one message.
@@ -125,7 +126,7 @@ export function createVmPmoQaReviewRunner({ codexExecutable, model, environment 
     const attachments = all.slice(0, QA_REVIEW_MAX_ATTACHMENTS);
     const prompt = buildVmPmoQaReviewPrompt({ packageRoot, context, request, attachments, qaSha256, model });
     // Reviewing is local reading: no network, nothing to run beyond looking at the frames.
-    const args = ["exec", "--json", "--color", "never", "--skip-git-repo-check", "-C", context.run_dir,
+    const args = ["exec", ...VM_PMO_AI_SESSION_ISOLATION, "--json", "--color", "never", "--skip-git-repo-check", "-C", context.run_dir,
       "-s", "workspace-write", "-c", 'approval_policy="never"',
       "-c", "sandbox_workspace_write.network_access=false", "-m", model,
       ...attachments.flatMap(([, file]) => ["-i", file]), "-"];
