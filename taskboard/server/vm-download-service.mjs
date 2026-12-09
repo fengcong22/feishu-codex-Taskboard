@@ -310,6 +310,22 @@ export function createVmDownloadService({ store, metadata, session: injectedSess
         sha256: job.acquisition.sha256, bytes: job.acquisition.bytes,
         duration_ms: job.acquisition.duration_ms };
     },
+    /**
+     * Every finished download of this VMID that a later VM task may reuse instead of applying again.
+     * Reads the local queue only: no VM call and no account check, because the material is already
+     * on this machine. Callers must re-verify each receipt and source hash before relying on it.
+     */
+    listReusableForVmid(vmid) {
+      if (closed) fail("VM_DOWNLOAD_CLOSED");
+      if (typeof vmid !== "string" || !/^[a-f0-9]{24}$/u.test(vmid)) fail("VM_DOWNLOAD_INPUT_INVALID");
+      return store.list().filter((job) => job.request?.vmid === vmid && job.status === "ready"
+        && object(job.acquisition) && typeof job.receipt_path === "string"
+        && typeof job.acquisition.sha256 === "string"
+        && typeof job.application_id === "string" && job.application_id
+        && typeof job.instance_code === "string" && job.instance_code)
+        .map((job) => ({ id: job.id, vmid, application_id: job.application_id, instance_code: job.instance_code,
+          acquisition: { ...structuredClone(job.acquisition), receipt_path: job.receipt_path } }));
+    },
     /** Any job for this VMID, so a second application is never submitted while one is under way. */
     statusForVmid(vmid) {
       if (closed) fail("VM_DOWNLOAD_CLOSED");
