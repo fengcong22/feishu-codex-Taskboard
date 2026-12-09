@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { spawnCodexTurn } from "./ai-chat-process.mjs";
-import { runCodexSession, VM_PMO_AI_SESSION_ISOLATION, VM_PMO_AI_TIMEOUT_MS, vmPmoAiEnvironment }
+import { runCodexSession, VM_PMO_AI_ENCODING_RULES, VM_PMO_AI_SESSION_ISOLATION, VM_PMO_AI_TIMEOUT_MS, vmPmoAiEnvironment }
   from "./vm-pmo-ai-session.mjs";
 
 /** Step 6 of VM/PMO v3: one unattended Codex session reads the frames QA exported for its picture
@@ -102,6 +102,7 @@ export function buildVmPmoQaReviewPrompt({ packageRoot, context, request, attach
     "边界：",
     "- 只写复核结论这一个文件；不修改质检报告、复核请求、帧或运行目录里的其他任何文件，",
     "  不运行 render、qa 或 qa-review，不上传或回写任何系统。",
+    ...VM_PMO_AI_ENCODING_RULES,
     "- 这是无人值守运行，不能向用户提问。看不清、或分不出是不是残留、碎片或闪回时，就写 unclear 并说明缺什么，",
     "  不要猜成 clean；确实看到别的页面内容、残留或闪回时写 defect 并描述在哪里。",
     "- 人工试听与节奏（listening、pacing）不在这次复核范围内。",

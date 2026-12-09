@@ -43,10 +43,23 @@ export function resolveVmPmoAiTimeoutMs(value, fallback = VM_PMO_AI_TIMEOUT_MS) 
 export const VM_PMO_AI_SESSION_ISOLATION = Object.freeze(["--disable", "plugins", "--disable", "apps",
   "--disable", "skill_search", "-c", "skills.include_instructions=false"]);
 
+/** Prompt lines both unattended sessions carry. Windows PowerShell 5.1 reads the package's UTF-8
+ * documents as mojibake without -Encoding UTF8 and writes Chinese as "?": a real run reread every
+ * document three or four times and timed out, another wrote "??????L1_..." as its output name. */
+export const VM_PMO_AI_ENCODING_RULES = Object.freeze([
+  "- 文件都是 UTF-8。读写文件一律用 Python（open(..., encoding=\"utf-8\")，写 JSON 用 json.dump(..., ensure_ascii=False)），",
+  "  或 PowerShell 的 Get-Content -Raw -Encoding UTF8；不要用默认编码的 Get-Content、Set-Content、Out-File、>、ConvertTo-Json 写文件，",
+  "  它们会把中文读成乱码、写成问号。每份文档读一次就够，不要反复重读。",
+]);
+
 /** On Windows the Codex sandbox runs as a restricted user that cannot open per-user install folders
  * such as WinGet packages, so evidence commands need FFmpeg from a directory it can read (`toolDir`). */
 export function vmPmoAiEnvironment(environment = process.env, { toolDir = null } = {}) {
-  const result = Object.fromEntries(Object.entries(environment).filter(([key]) => !PRIVATE_ENVIRONMENT.test(key)));
+  const result = Object.fromEntries(Object.entries(environment).filter(([key]) => !PRIVATE_ENVIRONMENT.test(key)
+    && !/^PYTHON(?:UTF8|IOENCODING)$/iu.test(key)));
+  // The session's Python reads and prints the package's Chinese documents and evidence as UTF-8.
+  result.PYTHONUTF8 = "1";
+  result.PYTHONIOENCODING = "utf-8";
   if (toolDir) {
     const key = Object.keys(result).find((name) => name.toLowerCase() === "path") ?? "PATH";
     result[key] = [toolDir, result[key]].filter(Boolean).join(path.delimiter);
