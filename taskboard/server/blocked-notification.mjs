@@ -9,7 +9,7 @@ const SAFE_REASONS = Object.freeze({
   VM_TASK_BINDING_CONFLICT: "Taskboard 任务与 VM 审批绑定冲突。",
   WORD_ALIGNMENT_UNRESOLVED: "语音识别词条无法与素材准确匹配，需要人工规划处理。",
   AI_INTENT_SCOPE_VIOLATION: "AI 规划改动了受保护的运行文件或越过规划步骤，已在渲染前阻断，需要人工检查后重新登记任务。",
-  QA_REVIEW_TIMEOUT: "AI 看图复核超时（最长 15 分钟），成片没有交付。可在任务详情里重新运行复核，成片和质检结果会复用。",
+  QA_REVIEW_TIMEOUT: "AI 看图复核超时（默认最长 25 分钟），成片没有交付。可在任务详情里重新运行复核，成片和质检结果会复用。",
   QA_REVIEW_MISSING: "AI 看图复核没有写出复核结论，成片没有交付。可在任务详情里重新运行复核，成片和质检结果会复用。",
   QA_REVIEW_FAILED: "AI 看图复核会话失败，成片没有交付。可在任务详情里重新运行复核，成片和质检结果会复用。",
   QA_REVIEW_INVALID: "剪辑包拒绝了 AI 的复核结论（报告、帧哈希或问题对不上），成片没有交付。可在任务详情里重新运行复核。",

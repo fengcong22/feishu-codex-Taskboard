@@ -9,13 +9,39 @@ import { signalProcessTree } from "../shared/process-tree.mjs";
 
 /** Unattended Codex turns for VM/PMO: the caller builds the fixed args, this module keeps the
  * boundary everyone shares — no network, no Feishu/VM/bridge/Jira credentials in the environment,
- * one 15-minute style deadline, and session evidence (prompt, bounded JSONL events, final report,
+ * none of the user's Codex plugins or skills, one configurable deadline, and session evidence (prompt, bounded JSONL events, final report,
  * result) in `sessionDir`, which lives outside the run directory the AI may write. */
 export const EVENT_LOG_LIMIT = 8 * 1024 * 1024;
 export const REPORT_LIMIT = 64 * 1024;
 // The session reads the package and writes one run directory; it never needs Feishu, VM approval,
 // bridge or Jira credentials, so those are removed before Codex starts.
 const PRIVATE_ENVIRONMENT = /^(?:FEISHU|LARK|CODEX_FEISHU|CODEX_TASKBOARD|CODEX_AUTOCUT|VM_|JIRA)|SECRET|PASSWORD/iu;
+
+/** Default deadline of one unattended AI step (intent planning, picture review). 15 minutes was
+ * too short on real lessons: frame-by-frame evidence commands take 1.5–3.5 minutes each. */
+export const VM_PMO_AI_TIMEOUT_MS = 25 * 60 * 1000;
+// setTimeout's largest delay; longer values would fire at once.
+export const VM_PMO_AI_TIMEOUT_MAX_MS = 2_147_483_647;
+
+/** `CODEX_VM_PMO_AI_TIMEOUT_MS` / `CODEX_VM_PMO_QA_REVIEW_TIMEOUT_MS`: unset or empty means the
+ * default; otherwise a positive integer of milliseconds up to VM_PMO_AI_TIMEOUT_MAX_MS. Anything else
+ * returns null, which leaves the step not configured instead of quietly using another deadline. */
+export function resolveVmPmoAiTimeoutMs(value, fallback = VM_PMO_AI_TIMEOUT_MS) {
+  if (value === undefined || value === null || value === "") return fallback;
+  const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (!/^[1-9][0-9]{0,15}$/u.test(text)) return null;
+  const number = Number(text);
+  return Number.isSafeInteger(number) && number <= VM_PMO_AI_TIMEOUT_MAX_MS ? number : null;
+}
+
+/** `codex exec` options every unattended VM/PMO session carries. The session keeps the user's
+ * CODEX_HOME — its config.toml holds the active provider and key, and auth.json the login, so a
+ * separate home would turn every run into AI_PROVIDER_FAILED — but loads none of the user's
+ * plugins (superpowers, browser, computer use, ...) or apps, and gets no skill list or skill search
+ * (~/.agents/skills). Real runs spent their first ten minutes reading those instead of the package
+ * documents the prompt names. Image viewing stays on: the picture review reads extra frames with it. */
+export const VM_PMO_AI_SESSION_ISOLATION = Object.freeze(["--disable", "plugins", "--disable", "apps",
+  "--disable", "skill_search", "-c", "skills.include_instructions=false"]);
 
 /** On Windows the Codex sandbox runs as a restricted user that cannot open per-user install folders
  * such as WinGet packages, so evidence commands need FFmpeg from a directory it can read (`toolDir`). */

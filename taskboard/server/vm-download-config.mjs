@@ -27,6 +27,8 @@ export function resolveVmDownloadConfig({ dataDirectory, environment = {}, envFi
     return { statePath: selected, appId: value("FEISHU_APP_ID"), appSecret: value("FEISHU_APP_SECRET"),
       vmPmoPythonPath: value("CODEX_VM_PMO_PYTHON_PATH"), vmPmoRunRoot: value("CODEX_VM_PMO_RUN_ROOT"),
       vmPmoAiModel: value("CODEX_VM_PMO_AI_MODEL"), vmPmoAiToolDir: value("CODEX_VM_PMO_AI_TOOL_DIR"),
+      vmPmoAiTimeoutMs: value("CODEX_VM_PMO_AI_TIMEOUT_MS"),
+      vmPmoQaReviewTimeoutMs: value("CODEX_VM_PMO_QA_REVIEW_TIMEOUT_MS"),
       privateEndpoints: value("CODEX_VM_DOWNLOAD_PRIVATE_ENDPOINTS_JSON") ? JSON.parse(value("CODEX_VM_DOWNLOAD_PRIVATE_ENDPOINTS_JSON")) : [] };
   } catch (error) {
     if (error instanceof VmSourceError) throw error;

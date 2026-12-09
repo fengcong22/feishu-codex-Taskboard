@@ -86,7 +86,7 @@ import { createVmCredentialStore } from "./vm-credential-store.mjs";
 import { openVmLoginPage } from "./vm-login-page.mjs";
 import { createVmPmoRuntime } from "./vm-pmo-runtime.mjs";
 import { createVmPmoAiIntentRunner, validVmPmoAiModel } from "./vm-pmo-ai-intent.mjs";
-import { defaultVmPmoAiToolDir } from "./vm-pmo-ai-session.mjs";
+import { defaultVmPmoAiToolDir, resolveVmPmoAiTimeoutMs } from "./vm-pmo-ai-session.mjs";
 import { createVmPmoQaReviewRunner } from "./vm-pmo-qa-review.mjs";
 import { createAiProviderStore } from "./ai-provider-store.mjs";
 import { createLocalAccountStore } from "./local-account-store.mjs";
@@ -2904,21 +2904,24 @@ export function createTaskboardServer(options = {}) {
     }
     return vmAdapter;
   }
-  /** v3 driver step 2. Without CODEX_VM_PMO_AI_MODEL a v3 package cannot be activated. */
-  function vmPmoAiIntentRunner(model, toolDir) {
+  /** v3 driver step 2. Without CODEX_VM_PMO_AI_MODEL a v3 package cannot be activated, and an
+   * invalid CODEX_VM_PMO_AI_TIMEOUT_MS leaves the step not configured rather than using another deadline. */
+  function vmPmoAiIntentRunner(model, toolDir, timeout) {
     if (!validVmPmoAiModel(model) || !resolved.codexExecutable) return null;
     if (toolDir !== undefined && toolDir !== null && !path.isAbsolute(toolDir)) return null;
+    const timeoutMs = resolveVmPmoAiTimeoutMs(timeout);
+    if (timeoutMs === null) return null;
     return createVmPmoAiIntentRunner({codexExecutable: resolved.codexExecutable, model, environment: serviceEnvironment,
-      toolDir: toolDir ?? defaultVmPmoAiToolDir(serviceEnvironment)});
+      toolDir: toolDir ?? defaultVmPmoAiToolDir(serviceEnvironment), timeoutMs});
   }
   /** The active AI provider's VM model overrides CODEX_VM_PMO_AI_MODEL, so switching providers in
    * local settings also switches VM AI planning. A run keeps the model frozen into its input. */
-  function dynamicVmPmoAiIntent(fallbackModel, toolDir) {
+  function dynamicVmPmoAiIntent(fallbackModel, toolDir, timeout) {
     let model = fallbackModel ?? null;
     const refresh = () => aiProviders.activeVmModel().then((value) => { model = value ?? fallbackModel ?? null; }, () => {});
     void refresh();
     vmAiIntentRefresh = refresh;
-    const runnerFor = (value) => vmPmoAiIntentRunner(value, toolDir);
+    const runnerFor = (value) => vmPmoAiIntentRunner(value, toolDir, timeout);
     return {
       refresh,
       get session() { return runnerFor(model)?.session; },
@@ -2939,19 +2942,21 @@ export function createTaskboardServer(options = {}) {
   }
   /** v3 driver step 6. Frames are attached as images and the same Codex sandbox reads them; a
    * missing runner blocks delivery rather than quietly leaving the picture items to a person. */
-  function vmPmoQaReviewRunner(model, toolDir) {
+  function vmPmoQaReviewRunner(model, toolDir, timeout) {
     if (!validVmPmoAiModel(model) || !resolved.codexExecutable) return null;
     if (toolDir !== undefined && toolDir !== null && !path.isAbsolute(toolDir)) return null;
+    const timeoutMs = resolveVmPmoAiTimeoutMs(timeout);
+    if (timeoutMs === null) return null;
     return createVmPmoQaReviewRunner({codexExecutable: resolved.codexExecutable, model, environment: serviceEnvironment,
-      toolDir: toolDir ?? defaultVmPmoAiToolDir(serviceEnvironment)});
+      toolDir: toolDir ?? defaultVmPmoAiToolDir(serviceEnvironment), timeoutMs});
   }
   /** Mirrors dynamicVmPmoAiIntent: the active provider's VM model wins, and a run is reviewed only
    * by the model frozen into its input.ai_session. */
-  function dynamicVmPmoAiQaReview(fallbackModel, toolDir) {
+  function dynamicVmPmoAiQaReview(fallbackModel, toolDir, timeout) {
     let model = fallbackModel ?? null;
     const refresh = () => aiProviders.activeVmModel().then((value) => { model = value ?? fallbackModel ?? null; }, () => {});
     void refresh();
-    const runnerFor = (value) => vmPmoQaReviewRunner(value, toolDir);
+    const runnerFor = (value) => vmPmoQaReviewRunner(value, toolDir, timeout);
     return {
       refresh,
       get session() { return runnerFor(model)?.session; },
@@ -2986,10 +2991,11 @@ export function createTaskboardServer(options = {}) {
       runRoot: options.vmPmoRunRoot ?? config.vmPmoRunRoot ?? path.join(resolved.dataDirectory, "vm-pmo-runs"),
       pythonPath: options.vmPmoPythonPath ?? config.vmPmoPythonPath ?? null,
       aiIntent: options.vmPmoAiIntent ?? dynamicVmPmoAiIntent(options.vmPmoAiModel ?? config.vmPmoAiModel,
-        options.vmPmoAiToolDir ?? config.vmPmoAiToolDir),
+        options.vmPmoAiToolDir ?? config.vmPmoAiToolDir, options.vmPmoAiTimeoutMs ?? config.vmPmoAiTimeoutMs),
       // Step 6 reads the frames QA exports for its picture items; the same Codex and model do it.
       aiQaReview: options.vmPmoQaReview ?? dynamicVmPmoAiQaReview(options.vmPmoAiModel ?? config.vmPmoAiModel,
-        options.vmPmoAiToolDir ?? config.vmPmoAiToolDir),
+        options.vmPmoAiToolDir ?? config.vmPmoAiToolDir,
+        options.vmPmoQaReviewTimeoutMs ?? config.vmPmoQaReviewTimeoutMs),
       coursePathResolver,
     });
     return vmRuntime;
