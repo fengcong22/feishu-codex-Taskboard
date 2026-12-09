@@ -72,8 +72,9 @@ export function buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, his
     "任务：按 docs/ai-editing-workflow.md 第 1–4 步，为 input.json 中的全部 instructions 写出",
     `${context.intent_path}。需要更多证据时只使用工作流“能力状态”表中列出的命令。`,
     "",
-    `运行证据命令：包没有安装到 Python 环境，\`${pythonPath} -m auto_cut_slicing ...\` 必须在包仓库目录下执行`,
-    `（先 \`Set-Location ${packageRoot}\`，再执行命令），`,
+    `运行证据命令：\`${pythonPath} -m auto_cut_slicing ...\`。会话已把 PYTHONPATH 设为包仓库，`,
+    "所有命令都在运行目录里执行，不要 Set-Location / cd 到包仓库或其他目录",
+    "（沙箱按当前目录决定写入身份，换目录后会无法覆盖之前写的证据文件），",
     `\`--context\` 写意图上下文的绝对路径 ${context.intent_context_path}。证据文件会写进 ${context.evidence_dir}${path.sep}。`,
     ...previous,
     ...images,
@@ -88,6 +89,19 @@ export function buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, his
     "  阻断原因和需要人工补充的说明、仍需人工复核的项目。",
     "",
   ].join("\n");
+}
+
+/** The intent session's environment: the shared VM/PMO environment plus PYTHONPATH pointing at the
+ * package, so `python -m auto_cut_slicing` works from the run directory. The Windows Codex sandbox
+ * picks its write identity from the command's working directory; a session that moves to the package
+ * and back writes the run directory under two identities and cannot replace its own earlier files
+ * (WinError 5 on evidence/manifest.json), so the session never needs to leave the run directory. */
+export function vmPmoAiSessionEnvironment(environment = process.env, { toolDir = null, packageRoot } = {}) {
+  if (typeof packageRoot !== "string" || !path.isAbsolute(packageRoot)) throw failure("VM_PMO_RUN_INPUT_INVALID");
+  const result = vmPmoAiEnvironment(environment, { toolDir });
+  for (const key of Object.keys(result)) if (key.toLowerCase() === "pythonpath") delete result[key];
+  result.PYTHONPATH = packageRoot;
+  return result;
 }
 
 /** Returns a runner `({context, packageRoot, pythonPath, sessionDir, signal, onSpawn}) =>
@@ -117,7 +131,7 @@ export function createVmPmoAiIntentRunner({ codexExecutable, model, environment 
       ...(resumeThreadId ? ["resume"] : []), ...images.flatMap((file) => ["-i", file]),
       ...(resumeThreadId ? [resumeThreadId] : []), "-"];
     return runCodexSession({ executable: codexExecutable, args, prompt,
-      env: vmPmoAiEnvironment(environment, { toolDir }), sessionDir, signal, onSpawn, timeoutMs,
+      env: vmPmoAiSessionEnvironment(environment, { toolDir, packageRoot }), sessionDir, signal, onSpawn, timeoutMs,
       spawnTurn, now, evidence: { agent: session.agent, model: session.model, resumed_from: resumeThreadId,
         images: images.length } });
   }

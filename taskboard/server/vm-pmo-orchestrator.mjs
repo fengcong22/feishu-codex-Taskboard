@@ -14,7 +14,9 @@ const MAX_ATTEMPTS = 8;
 const MAX_PLAN_ATTEMPTS = 3;
 // Planning stops a human may rerun: unresolved word timing, and a package that read the intent
 // differently from its fixed patterns (prerelease of the rule comparison).
-const PLAN_RETRY_CODES = ["WORD_ALIGNMENT_UNRESOLVED", "INTENT_RULE_MISMATCH"];
+// INTENT_BLOCKED: the AI stopped itself, often because an evidence command failed (for example the
+// sandbox refused to replace evidence/manifest.json); the new attempt reanalyzes in a fresh directory.
+const PLAN_RETRY_CODES = ["WORD_ALIGNMENT_UNRESOLVED", "INTENT_RULE_MISMATCH", "INTENT_BLOCKED"];
 const PAYLOAD_KEYS = new Set(["binding", "approvalStatus", "acquisition", "prepared", "planStartedAt",
   "runnerStartedAt", "processingNotified", "planSha256", "renderResult", "artifactId", "deliveredFileToken", "completedAt",
   "planAttempt", "retryHistory", "renderRetryHistory", "renderRetryLaunchAt", "renderRetryStartedAt",
@@ -256,7 +258,7 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
           || payload.retryHistory.length > MAX_PLAN_ATTEMPTS - 1
           || payload.retryHistory.some((entry) => !object(entry) || !Number.isSafeInteger(entry.planAttempt)
             || entry.planAttempt < 1 || entry.planAttempt >= MAX_PLAN_ATTEMPTS
-            || !["WORD_ALIGNMENT_UNRESOLVED","UNSUPPORTED_INSTRUCTION","INTENT_RULE_MISMATCH"].includes(entry.errorCode)
+            || !["WORD_ALIGNMENT_UNRESOLVED","UNSUPPORTED_INSTRUCTION","INTENT_RULE_MISMATCH","INTENT_BLOCKED"].includes(entry.errorCode)
             || !timestamp(entry.failedAt)
             || !HASH.test(entry.inputSha256)))
         || payload.aiRetryHistory !== undefined && (!Array.isArray(payload.aiRetryHistory)
