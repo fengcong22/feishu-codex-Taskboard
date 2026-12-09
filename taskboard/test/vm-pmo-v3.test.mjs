@@ -254,6 +254,8 @@ test("unattended sessions keep the Codex login but load none of the user's plugi
 test("unattended sessions read and write the package's Chinese files as UTF-8", async t => {
   // Windows PowerShell 5.1's default encoding reread every document as mojibake and wrote a Chinese
   // output name as "??????L1_..."; both prompts say how to read and write, and Python runs in UTF-8.
+  // That output name was lost before any file write: a here-string piped to `python -` reached Python
+  // as ASCII, so the prompts also forbid piping non-ASCII scripts and name the alternatives.
   const env = vmPmoAiEnvironment({ PATH: "p", PYTHONUTF8: "0", pythonioencoding: "gbk" });
   assert.deepEqual(env, { PATH: "p", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" });
   const rules = VM_PMO_AI_ENCODING_RULES.join("\n");
@@ -261,6 +263,11 @@ test("unattended sessions read and write the package's Chinese files as UTF-8", 
   assert.match(rules, /ensure_ascii=False/u);
   assert.match(rules, /-Encoding UTF8/u);
   assert.match(rules, /Set-Content/u);
+  assert.match(rules, /here-string/u);
+  assert.match(rules, /\| python -/u);
+  assert.match(rules, /\$OutputEncoding/u);
+  assert.match(rules, /\\uXXXX/u);
+  assert.match(rules, /\.py 文件/u);
   const { sessionDir, context } = await sessionFixture(t);
   const intent = fakeTurn({ events: [] });
   await createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn: intent.spawnTurn,

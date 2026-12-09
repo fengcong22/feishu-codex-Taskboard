@@ -45,11 +45,17 @@ export const VM_PMO_AI_SESSION_ISOLATION = Object.freeze(["--disable", "plugins"
 
 /** Prompt lines both unattended sessions carry. Windows PowerShell 5.1 reads the package's UTF-8
  * documents as mojibake without -Encoding UTF8 and writes Chinese as "?": a real run reread every
- * document three or four times and timed out, another wrote "??????L1_..." as its output name. */
+ * document three or four times and timed out, another wrote "??????L1_..." as its output name.
+ * That run read and wrote files as UTF-8 but piped a Python script holding Chinese literals through
+ * a here-string (`@'...'@ | python -`): PowerShell 5.1 encodes pipes to native programs with
+ * $OutputEncoding (ASCII by default), so every Chinese character reached Python as 0x3F. */
 export const VM_PMO_AI_ENCODING_RULES = Object.freeze([
   "- 文件都是 UTF-8。读写文件一律用 Python（open(..., encoding=\"utf-8\")，写 JSON 用 json.dump(..., ensure_ascii=False)），",
   "  或 PowerShell 的 Get-Content -Raw -Encoding UTF8；不要用默认编码的 Get-Content、Set-Content、Out-File、>、ConvertTo-Json 写文件，",
   "  它们会把中文读成乱码、写成问号。每份文档读一次就够，不要反复重读。",
+  "- 不要把含中文（任何非 ASCII 字符）的脚本或文本经 PowerShell 管道或 here-string 交给外部程序（例如 @'...'@ | python -）：",
+  "  PowerShell 按 $OutputEncoding（默认 ASCII）编码管道，中文在 Python 收到之前就变成问号。脚本里需要的中文",
+  "  从 input.json、intent-context.json 等 UTF-8 文件读出，或在源码中写成 \\uXXXX 转义，或先把脚本存成 UTF-8 的 .py 文件再运行。",
 ]);
 
 /** On Windows the Codex sandbox runs as a restricted user that cannot open per-user install folders
