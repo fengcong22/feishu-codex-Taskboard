@@ -63,7 +63,8 @@ export function buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, his
     `输入：${path.join(context.run_dir, "input.json")}`,
     `上下文：${path.join(context.run_dir, "execution-context.json")}`,
     `意图上下文：${context.intent_context_path}（证据命令的 --context 用它）`,
-    `证据清单：${path.join(context.evidence_dir, "manifest.json")}（已由 analyze 生成，含完整转写 transcript-full）`,
+    `证据清单：${path.join(context.evidence_dir, "manifest.json")}（已由 analyze 生成；完整转写 transcript-full 很大，`
+      + "不要打印整份，用 `evidence transcript --around <时间>` 按时间点取窗口）",
     "",
     "先阅读（路径相对包仓库）：",
     `1. ${doc("AGENTS.md")}`,
@@ -88,6 +89,8 @@ export function buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, his
     "  反复运行 intent validate 直到没有问题。只有准则要求阻断时（做不到、缺证据、多处候选没有区分依据）",
     "  才写 status 为 blocked 的意图文件，并写清人工需要补充什么。",
     "- 时间只能引用 docs/intent-schema.md“时间来源”中的来源。",
+    "- 看图先看 `evidence frames` 生成的 `sheet.png` 拼图（按行从左到右，与返回的 sheet_tiles 对应），",
+    "  只有某一格需要细看时才单独打开那一个帧文件；不要把整份转写或整份证据 JSON 打印到上下文。",
     "- 结束时输出一段给审核人看的中文报告（会回写到飞书表格）：每条意见怎么处理、选了哪一处及依据、",
     "  阻断原因和需要人工补充的说明、仍需人工复核的项目。",
     "",
