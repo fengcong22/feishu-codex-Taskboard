@@ -130,6 +130,19 @@ export async function checkVmPmoAiTools({ codexExecutable, env, platform = proce
 const PROVIDER_STATUS = /\bunexpected status (?:40[123]|429|5\d\d)\b/u;
 const PROVIDER_CODE = /INSUFFICIENT_BALANCE|insufficient_quota|rate[ _-]?limit|quota exceeded/iu;
 
+// Codex reports a dropped stream as an `error` event and then reconnects on its own: the notice is
+// progress, not the end of the turn. A real session on 2026-12-09 wrote its intent, reported and
+// exited 0 after two of these, and was recorded as a failed session because of them.
+const RECONNECT_NOTICE = /^Reconnecting\.\.\. \d+\/\d+ \(/u;
+
+/** True when an `error` event is Codex's own retry notice rather than a turn that will not finish.
+ * Retries that run out are followed by a `turn.failed` (or a non-zero exit), so this never hides
+ * a session that really stopped. */
+export function isVmPmoAiReconnectNotice(event) {
+  return event?.type === "error" && typeof event.message === "string"
+    && RECONNECT_NOTICE.test(event.message.trim());
+}
+
 /** Folds one Codex event into `{refused, worked}`: refused when an error or failed turn names a
  * provider status; worked when any item other than an error appeared (command, edit, message). */
 function providerStep(state, event) {
@@ -175,7 +188,9 @@ export async function runCodexSession({ executable, args, prompt, env, sessionDi
   const { child, completion } = spawnTurn({ executable, args, prompt, env,
     onRawEvent: (event) => {
       if (event?.type === "thread.started" && typeof event.thread_id === "string") threadId = event.thread_id.slice(0, 200);
-      if (event?.type === "turn.failed" || event?.type === "error") turnFailed = true;
+      // A reconnect notice is recorded but is not the turn failing; a real failure still ends in a
+      // `turn.failed` event or a non-zero exit, and either one keeps the session failed.
+      if (event?.type === "turn.failed" || event?.type === "error" && !isVmPmoAiReconnectNotice(event)) turnFailed = true;
       providerStep(provider, event);
       if (event?.type === "item.completed" && event.item?.type === "agent_message"
         && typeof event.item.text === "string") report = event.item.text.slice(0, REPORT_LIMIT);
