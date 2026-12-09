@@ -1292,3 +1292,117 @@ test("an AI picture review rerun stops at its limit and is not offered for other
     await assert.rejects(y.f.retryQaReview("run_vm"), { code: "VM_PMO_RETRY_NOT_ALLOWED" }, stop);
   }
 });
+
+/** Two tasks in one database, so a scheduler pass has more than one eligible run to pick up. */
+async function pairingFixture(t) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "vm-pmo-orchestrator-pair-"));
+  const db = new DatabaseSync(path.join(directory, "runs.sqlite"));
+  let now = 1_700_000_000_000;
+  const ids = ["a", "b"];
+  const tasks = Object.fromEntries(ids.map(k => [`task_${k}`, { id: `task_${k}`, status: "todo",
+    archivedAt: null, labels: ["feishu"] }]));
+  const origins = Object.fromEntries(ids.map(k => [`task_${k}`, { source: "feishu-base",
+    packageSource: "subject-config", eventId: `evt_${k}`, baseToken: `bas_${k}`, tableId: `tbl_${k}`,
+    recordId: `rec_${k}`, subjectKey: `bas_${k}:tbl_${k}`, configVersion: 4, stageId: "initial",
+    packageAlias: "auto-cut-slicing", executionMode: "manual",
+    stageSnapshot: { vmWorkflow: { fields: { outputAttachmentFieldId: "fld_output" } } } }]));
+  const snapshots = Object.fromEntries(ids.map(k => [`task_${k}`, { packageAlias: "auto-cut-slicing",
+    packageRevision: 2, workflowTemplate: { id: "vm_pmo_review_video", version: 1 } }]));
+  const database = { get database() { return db; }, getTask: id => tasks[id],
+    getFeishuTaskOrigin: id => origins[id], getFeishuTaskPackageSnapshot: id => snapshots[id] };
+  const bindingFor = id => ({ taskId: id, runId: `run_${id.slice(-1)}`, vmid: "5dd7753a4723ba416403cbad",
+    approvalJobId: `job_${id}` });
+  const acquisitionFor = () => ({ receipt_path: path.join(directory, "receipt.json"),
+    path: path.join(directory, "source.mp4"), sha256: "a".repeat(64), bytes: 100, duration_ms: 1000,
+    vmid_binding: "vm_api_verified" });
+  const artifact = { kind: "review_mp4", path: path.join(directory, "review.mp4"),
+    sha256: "c".repeat(64), bytes: 200, duration_ms: 1000, width: 1920, height: 1080, fps: 25,
+    has_audio: true, full_decode_passed: true };
+  const deliveryJobs = new Map();
+  let holdInitialMaterials = null;
+  const dependencies = {
+    database, now: () => now,
+    bindings: {
+      reserve: async taskId => bindingFor(taskId),
+      reconcile: async taskId => bindingFor(taskId),
+      status: async taskId => ({ ...bindingFor(taskId), status: "ready", acquisition: acquisitionFor() }),
+    },
+    canExecute: async () => true,
+    verifyRetryInput: async () => {},
+    validateSavedPlan: async () => ({ status: "ready", planSha256: "d".repeat(64) }),
+    acquireSlot: async () => ({ release: async () => {} }),
+    prepareInput: async ({ run }) => ({ contextPath: path.join(directory, `${run.runId}.json`),
+      inputSha256: "b".repeat(64), outputFilename: `${run.runId}.mp4`,
+      runnerOptions: { contextPath: path.join(directory, `${run.runId}.json`), packageRoot: directory,
+        pythonPath: path.join(directory, "python.exe") } }),
+    runOffline: async ({ mode, onStarted }) => {
+      await onStarted({ mode, pid: 42, startedAt: new Date(now).toISOString() });
+      return mode === "plan" ? { status: "ready", planSha256: "d".repeat(64) }
+        : { status: "rendered", planSha256: "d".repeat(64), artifact };
+    },
+    recoverOffline: async () => null,
+    registerArtifact: async ({ run }) => ({ artifactId: `artifact_${run.runId}` }),
+    delivery: {
+      enqueue: async input => { deliveryJobs.set(input.runId, {
+        runId: input.runId, taskId: input.taskId, artifactId: input.artifactId, state: "upload_pending",
+        target: { baseToken: input.taskId === "task_a" ? "bas_a" : "bas_b",
+          tableId: input.taskId === "task_a" ? "tbl_a" : "tbl_b", recordId: input.taskId === "task_a" ? "rec_a" : "rec_b",
+          fieldId: "fld_output" } }); return deliveryJobs.get(input.runId); },
+      get: runId => deliveryJobs.get(runId),
+    },
+    onRunStarted: async () => {}, onCompleted: async () => {}, onAttention: async () => {},
+    // Run A is held inside the same long step a real run spends minutes on (approval, then the AI session).
+    materialEdges: async ({ run }) => { if (run.taskId === "task_a" && holdInitialMaterials) await holdInitialMaterials; return {}; },
+  };
+  const service = createVmPmoOrchestrator(dependencies);
+  t.after(async () => { await service.close(); db.close(); await rm(directory, { recursive: true, force: true }); });
+  return { service,
+    hold() { let release; holdInitialMaterials = new Promise(r => { release = r; });
+      return { release: async () => { holdInitialMaterials = null; await release(); } }; },
+    advance(ms) { now += ms; } };
+}
+
+test("a run registered while an earlier one is stuck in a long step is still picked up", async (t) => {
+  const x = await pairingFixture(t);
+  const hold = x.hold();
+  await x.service.register({ taskId: "task_a" });
+  x.advance(19_000);
+  // This is the real sequence: the scheduler was already draining run A when the second draft
+  // arrived, so the next tick must not wait for A (a 25-minute AI session) before touching B.
+  const stuck = x.service.wake();
+  try {
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(x.service.get("run_a").state, "waiting_materials");
+    const second = await x.service.register({ taskId: "task_b" });
+    assert.ok(second.createdAt > x.service.get("run_a").createdAt);
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && x.service.get("run_b").state === "waiting_materials") {
+      // A scheduler tick never awaits a pass: the pass for the stuck run may last minutes.
+      void x.service.wake().catch(() => {});
+      await new Promise(r => setTimeout(r, 20));
+    }
+    assert.notEqual(x.service.get("run_b").state, "waiting_materials",
+      "the second run was still waiting for the first one to finish");
+    assert.equal(x.service.get("run_a").state, "waiting_materials");
+    assert.equal(x.service.get("run_a").attemptCount, 0, "run A was disturbed while held");
+  } finally { await hold.release(); }
+  await stuck;
+});
+
+test("one eligible run does not hold up another in the same pass", async (t) => {
+  const x = await pairingFixture(t);
+  await x.service.register({ taskId: "task_a" });
+  x.advance(19_000);
+  await x.service.register({ taskId: "task_b" });
+  const hold = x.hold();
+  const pass = x.service.wake();
+  try {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && x.service.get("run_b").state === "waiting_materials") {
+      await new Promise(r => setTimeout(r, 20));
+    }
+    assert.notEqual(x.service.get("run_b").state, "waiting_materials");
+    assert.equal(x.service.get("run_a").state, "waiting_materials");
+  } finally { await hold.release(); }
+  await pass;
+});

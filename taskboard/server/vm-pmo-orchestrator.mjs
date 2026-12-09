@@ -208,7 +208,8 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
   const active = new Map();
   let closed = false;
   let timer;
-  let draining;
+  // Wake passes in flight: close waits for them so no pass pumps after the service is closed.
+  const passes = new Set();
 
   function fromRow(row) {
     if (!row) return null;
@@ -1062,13 +1063,21 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
   }
   function wake() {
     if (closed) return Promise.resolve();
-    draining ??= (async () => {
-      for (const run of list()) {
-        if (closed) break;
-        if (!TERMINAL.has(run.state) && run.nextAttemptAt <= now()) await pump(run.runId);
-      }
-    })().finally(() => { draining = null; });
-    return draining;
+    // Every eligible run is pumped at once, and each tick runs its own pass instead of sharing one.
+    // A pump can last minutes (waiting on VM approval, or the 25-minute unattended AI session), and a
+    // shared in-flight drain meant a run registered after it began was not pumped until that earlier
+    // run finished: two real drafts 19 s apart left the second at attempt 0 with no lease for the
+    // whole first plan. Per-tick passes pick up whatever is due now; pump dedupes by run, so a run
+    // already in progress is never started twice, and acquireSlot and its concurrency group still
+    // decide how many actually render together. A waiting run is reconciled once per tick, as before.
+    let runs;
+    // A read failure must stay a rejected promise: the tick calls wake() without awaiting it, and a
+    // synchronous throw there would be an uncaught exception in the timer instead of a skipped tick.
+    try { runs = list(); } catch (error) { return Promise.reject(error); }
+    const due = runs.filter((run) => !TERMINAL.has(run.state) && run.nextAttemptAt <= now());
+    const pass = Promise.allSettled(due.map((run) => pump(run.runId))).finally(() => { passes.delete(pass); });
+    passes.add(pass);
+    return pass;
   }
   return Object.freeze({ register, get, getForTask, list, pump, wake, retryApproval, retryManualRevision,
     retryPlan, retryValidatedPlan, retryAiIntent, retryQa, retryQaReview, resumeDownloadedSource,
@@ -1079,6 +1088,6 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
     completeManualSource,
     start() { if (closed || timer) return; timer = setInterval(() => { void wake().catch(() => {}); }, tickMs);
       timer.unref?.(); void wake().catch(() => {}); },
-    async close() { closed = true; clearInterval(timer); await Promise.allSettled([...active.values(), draining]); },
+    async close() { closed = true; clearInterval(timer); await Promise.allSettled([...active.values(), ...passes]); },
   });
 }
