@@ -2,7 +2,7 @@ import path from "node:path";
 
 import { spawnCodexTurn } from "./ai-chat-process.mjs";
 import { checkVmPmoAiTools, isVmPmoAiProviderFailure, readVmPmoAiProviderFailure, runCodexSession,
-  VM_PMO_AI_SESSION_ISOLATION, VM_PMO_AI_TIMEOUT_MS, vmPmoAiEnvironment }
+  VM_PMO_AI_ENCODING_RULES, VM_PMO_AI_SESSION_ISOLATION, VM_PMO_AI_TIMEOUT_MS, vmPmoAiEnvironment }
   from "./vm-pmo-ai-session.mjs";
 
 /** Step 2 of VM/PMO v3: one unattended Codex session writes edit-intent.json for a run.
@@ -83,6 +83,7 @@ export function buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, his
     "",
     "边界：",
     "- 只在运行目录内写文件，不修改仓库文件，不运行 render，不上传或回写任何系统。",
+    ...VM_PMO_AI_ENCODING_RULES,
     "- 这是无人值守运行，不能向用户提问，要把工作做到底：能用证据和剪辑准则确定的就直接处理；",
     "  反复运行 intent validate 直到没有问题。只有准则要求阻断时（做不到、缺证据、多处候选没有区分依据）",
     "  才写 status 为 blocked 的意图文件，并写清人工需要补充什么。",

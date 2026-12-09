@@ -11,7 +11,8 @@ import { validateVmPmoInput } from "../server/vm-pmo-result-validator.mjs";
 import { createVmPmoAiIntentRunner, isVmPmoAiProviderFailure, vmPmoAiEnvironment } from "../server/vm-pmo-ai-intent.mjs";
 import { packageWorkflowFromManifest } from "../shared/feishu-package-workflow.mjs";
 import { AI_INTENT_SCOPE_VIOLATION, AI_PROVIDER_FAILED, AI_TOOLS_UNAVAILABLE, runVmPmoDriver } from "../server/vm-pmo-v3-driver.mjs";
-import { checkVmPmoAiTools, defaultVmPmoAiToolDir, resolveVmPmoAiTimeoutMs, VM_PMO_AI_SESSION_ISOLATION,
+import { checkVmPmoAiTools, defaultVmPmoAiToolDir, resolveVmPmoAiTimeoutMs, VM_PMO_AI_ENCODING_RULES,
+  VM_PMO_AI_SESSION_ISOLATION,
   VM_PMO_AI_TIMEOUT_MS } from "../server/vm-pmo-ai-session.mjs";
 import { AI_INTENT_TIMEOUT_MS } from "../server/vm-pmo-ai-intent.mjs";
 import { QA_REVIEW_TIMEOUT_MS } from "../server/vm-pmo-qa-review.mjs";
@@ -156,7 +157,7 @@ test("AI intent session runs in the run directory with the package prompt and no
   assert.ok(seen.args.includes('approval_policy="never"'));
   assert.equal(seen.args[seen.args.indexOf("sandbox_workspace_write.network_access=false") - 1], "-c");
   // The package is importable from the run directory, so the session never changes directory.
-  assert.deepEqual(Object.keys(seen.env).sort(), ["PATH", "PYTHONPATH", "USERPROFILE"]);
+  assert.deepEqual(Object.keys(seen.env).sort(), ["PATH", "PYTHONIOENCODING", "PYTHONPATH", "PYTHONUTF8", "USERPROFILE"]);
   assert.equal(seen.env.PYTHONPATH, "E:\\pkg");
   assert.match(seen.prompt, /edit-intent\.json/u);
   assert.match(seen.prompt, /不运行 render/u);
@@ -166,7 +167,7 @@ test("AI intent session runs in the run directory with the package prompt and no
   assert.ok(seen.prompt.includes("包仓库：E:\\pkg"));
   assert.equal(await readFile(path.join(sessionDir, "report.txt"), "utf8"), "报告");
   assert.equal(JSON.parse(await readFile(path.join(sessionDir, "outcome.json"), "utf8")).outcome, "completed");
-  assert.deepEqual(Object.keys(vmPmoAiEnvironment({ JIRA_TOKEN: "x", HOME: "h" })), ["HOME"]);
+  assert.deepEqual(Object.keys(vmPmoAiEnvironment({ JIRA_TOKEN: "x", HOME: "h" })), ["HOME", "PYTHONUTF8", "PYTHONIOENCODING"]);
 });
 
 test("AI intent session is stopped at its deadline and reported as a timeout", async t => {
@@ -248,6 +249,35 @@ test("unattended sessions keep the Codex login but load none of the user's plugi
   assert.equal(review.seen.env.CODEX_HOME, environment.CODEX_HOME);
 });
 
+test("unattended sessions read and write the package's Chinese files as UTF-8", async t => {
+  // Windows PowerShell 5.1's default encoding reread every document as mojibake and wrote a Chinese
+  // output name as "??????L1_..."; both prompts say how to read and write, and Python runs in UTF-8.
+  const env = vmPmoAiEnvironment({ PATH: "p", PYTHONUTF8: "0", pythonioencoding: "gbk" });
+  assert.deepEqual(env, { PATH: "p", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" });
+  const rules = VM_PMO_AI_ENCODING_RULES.join("\n");
+  assert.match(rules, /encoding="utf-8"/u);
+  assert.match(rules, /ensure_ascii=False/u);
+  assert.match(rules, /-Encoding UTF8/u);
+  assert.match(rules, /Set-Content/u);
+  const { sessionDir, context } = await sessionFixture(t);
+  const intent = fakeTurn({ events: [] });
+  await createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn: intent.spawnTurn,
+    environment: { PATH: "p" } }).run({ context, packageRoot: "E:/pkg", pythonPath: "C:/py.exe", sessionDir });
+  for (const line of VM_PMO_AI_ENCODING_RULES) assert.ok(intent.seen.prompt.includes(line));
+  assert.equal(intent.seen.env.PYTHONUTF8, "1");
+  const { createVmPmoQaReviewRunner } = await import("../server/vm-pmo-qa-review.mjs");
+  const review = fakeTurn({ events: [] });
+  const second = path.join(path.dirname(sessionDir), "session-review-utf8");
+  await mkdir(second);
+  Object.assign(context, { qa_path: path.join(context.run_dir, "qa.json"),
+    qa_review_path: path.join(context.run_dir, "qa-review.json") });
+  await createVmPmoQaReviewRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn: review.spawnTurn,
+    environment: { PATH: "p" } }).run({ context, packageRoot: "E:/pkg", sessionDir: second, qaSha256: "b".repeat(64),
+    request: { schema: "auto-cut-slicing/qa-review-request", schema_version: 1, items: [] } });
+  for (const line of VM_PMO_AI_ENCODING_RULES) assert.ok(review.seen.prompt.includes(line));
+  assert.equal(review.seen.env.PYTHONIOENCODING, "utf-8");
+});
+
 test("AI intent session failure and unconfigured model are explicit", async t => {
   const { sessionDir, context } = await sessionFixture(t);
   const { spawnTurn } = fakeTurn({ events: [{ type: "turn.failed" }] });
@@ -293,7 +323,7 @@ test("a provider refusal blocks as AI_PROVIDER_FAILED and keeps the old conversa
 
 test("AI intent session can put a sandbox-readable FFmpeg directory first on PATH", () => {
   const env = vmPmoAiEnvironment({ Path: "C:\Windows", FEISHU_APP_ID: "x" }, { toolDir: "E:\tools\ffmpeg" });
-  assert.deepEqual(Object.keys(env), ["Path"]);
+  assert.deepEqual(Object.keys(env), ["Path", "PYTHONUTF8", "PYTHONIOENCODING"]);
   assert.equal(env.Path.split(path.delimiter)[0], "E:\tools\ffmpeg");
   assert.throws(() => createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", toolDir: "tools" }),
     { code: "VM_PMO_AI_NOT_CONFIGURED" });
@@ -544,7 +574,7 @@ test("the AI picture review session attaches the frames, binds the QA hash and k
   assert.deepEqual(seen.args.filter((_, index) => seen.args[index - 1] === "-i"),
     [frame("t0us_after.png").path, frame("seam1_after.png").path]);
   assert.ok(seen.args.includes("sandbox_workspace_write.network_access=false"));
-  assert.deepEqual(Object.keys(seen.env), ["PATH"]);
+  assert.deepEqual(Object.keys(seen.env), ["PATH", "PYTHONUTF8", "PYTHONIOENCODING"]);
   assert.ok(seen.prompt.includes("qa_sha256 写 " + "b".repeat(64)));
   assert.ok(seen.prompt.includes("\"model\": \"gpt-test\""));
   assert.match(seen.prompt, /不要猜成 clean/u);
