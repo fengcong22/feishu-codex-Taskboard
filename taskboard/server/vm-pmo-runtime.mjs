@@ -267,6 +267,40 @@ function initialProfile(subject, config) {
   return config;
 }
 
+/** One scheduler pass. The orchestrator's wake settles only when the pumps it started settle, and a
+ * pump lasts as long as its run (a 25-minute AI session, a render, a wait on VM approval). Delivery,
+ * the writeback queue and the archive queue never needed to wait for that: a run that has already
+ * rendered must not sit behind another run that is still working. So delivery drains beside the
+ * orchestrator pass instead of after it, and every tick runs its own pass instead of joining one in
+ * flight — a delivery enqueued mid-plan is claimed on the next tick. A real run on 2026-12-09 sat at
+ * upload_pending with attempt_count 0 for 276 s until another run's render finished.
+ * Delivery keeps its own concurrency: claim() picks the next job under a single writer, and an
+ * upload or binding still in flight for the same record and field excludes the next claim.
+ * Rejections are captured at once: a drain is awaited only after the orchestrator's pass, and an
+ * unhandled rejection in between would reach the process rather than this tick. The orchestrator's
+ * pass can also enqueue a new delivery (a run that just reached delivery_pending), so a second drain
+ * follows it and that upload still lands in the same tick, as it did before. */
+export async function runVmPmoTick({orchestrator,delivery,writebackWorker,wakeFinalArchive,
+  releaseTerminalSlots = () => {},isClosed = () => false,passes = new Set()}) {
+  function drainDeliveries() {
+    const drain = (async () => {
+      for (let count = 0;count < 10 && !isClosed();count++) {if (!await delivery.processNext()) break;}
+    })().finally(() => {passes.delete(drain);});
+    passes.add(drain);
+    return drain;
+  }
+  let earlyError = null;
+  const early = drainDeliveries().catch((error) => {earlyError = error;});
+  try {await orchestrator.wake();} finally {releaseTerminalSlots();}
+  await early;
+  if (earlyError) throw earlyError;
+  // A delivery this pass just enqueued must be claimed now, not on the next tick.
+  await drainDeliveries();
+  try {await orchestrator.wake();} finally {releaseTerminalSlots();}
+  await writebackWorker.wake();
+  await wakeFinalArchive();
+}
+
 /** The runtime owns executable paths, policy, immutable input evidence and remote effects.
  * Neither the registration body nor PMO record may choose an executable or a workspace.
  * Local readiness never initializes the approval queue, a remote adapter, or run directories. */
@@ -274,7 +308,10 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
   scheduler,dispatchWriteback,onTaskUpdated = () => {},runRoot,pythonPath,aiIntent = null,aiQaReview = null,
   ffprobePath = "ffprobe",ffmpegPath = "ffmpeg",coursePathResolver = {},tickMs = 5_000,now = Date.now} = {}) {
   const db = database?.database;
-  let services, closed = false, timer, archiveTimer, draining, archiveDraining;
+  let services, closed = false, timer, archiveTimer, archiveDraining;
+  // Tick passes in flight. close() waits for them so a delivery drain that is still running writes
+  // before the database closes.
+  const passes = new Set();
   const pendingSlots = new Map();
   let automaticCancellationEpoch = 0;
 
@@ -1640,15 +1677,11 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
   }
   async function wake() {
     if (closed) return;
-    await ready();const service = initialize();
-    draining ??= (async () => {
-      try {await service.orchestrator.wake();} finally {releaseTerminalSlots();}
-      for (let count = 0;count < 10 && !closed;count++) {if (!await service.delivery.processNext()) break;}
-      try {await service.orchestrator.wake();} finally {releaseTerminalSlots();}
-      await service.writebackWorker.wake();
-      await wakeFinalArchive();
-    })().finally(() => {draining = null;});
-    return draining;
+    await ready();
+    const service = initialize();
+    await runVmPmoTick({orchestrator: service.orchestrator,delivery: service.delivery,
+      writebackWorker: service.writebackWorker,wakeFinalArchive,releaseTerminalSlots,
+      isClosed: () => closed,passes});
   }
   async function cancelPendingAutomatic() {
     automaticCancellationEpoch++;
@@ -1717,7 +1750,11 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
     async close() {
       if (closed) return;closed = true;clearInterval(timer);clearInterval(archiveTimer);
       for (const runId of pendingSlots.keys()) cancelSlot(runId);
-      await services?.orchestrator.close();await draining;await archiveDraining;await services?.writebackWorker.close();
+      // A tick that was already past wake()'s closed check may still add its drain after this point,
+      // so wait until no pass is left rather than over one snapshot.
+      await services?.orchestrator.close();
+      while (passes.size) await Promise.allSettled([...passes]);
+      await archiveDraining;await services?.writebackWorker.close();
     },
   });
 }

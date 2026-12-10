@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createVmPmoRuntime, latestActiveVmStageOrigin } from "../server/vm-pmo-runtime.mjs";
+import { createVmPmoRuntime, latestActiveVmStageOrigin, runVmPmoTick } from "../server/vm-pmo-runtime.mjs";
 import { TaskboardDatabase } from "../server/database.mjs";
 import { mkdtemp, realpath, mkdir, writeFile, readFile, rm, access } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -1410,4 +1410,83 @@ test("a stale recorded approval status does not block replanning a verified mate
   const queued = await f.runtime.retryPlanning(run.taskId,
     {version,runConsent:{allowVideoAudioAsr:true,allowConfiguredLocalOutput:true}});
   assert.equal(queued.state,"ready",queued.errorCode);
+});
+
+test("delivery is claimed while another run's orchestrator pass is still working", async () => {
+  let release, entered;
+  const orchestratorEntered = new Promise(resolve => { entered = resolve; });
+  const orchestratorHeld = new Promise(resolve => { release = resolve; });
+  const order = [];
+  const tick = runVmPmoTick({
+    orchestrator: { async wake() { entered(); order.push("orchestrator:start"); await orchestratorHeld;
+      order.push("orchestrator:end"); } },
+    delivery: { async processNext() { order.push("delivery"); return null; } },
+    writebackWorker: { async wake() { order.push("writeback"); } },
+    wakeFinalArchive: async () => { order.push("archive"); }});
+  await orchestratorEntered;
+  // The orchestrator pass is still in flight, as it is for a run sitting in its 25-minute AI session.
+  // A rendered run's upload must already have been claimed rather than wait for that pass to settle:
+  // a real run on 2026-12-09 sat at upload_pending with attempt_count 0 for 276 s behind a render.
+  assert.ok(order.includes("delivery"), "delivery waited for the orchestrator pass");
+  assert.ok(!order.includes("orchestrator:end"));
+  release();
+  await tick;
+  assert.deepEqual(order.slice(-2), ["writeback", "archive"]);
+});
+
+test("every tick claims delivery itself instead of joining a pass already in flight", async () => {
+  let release, entered;
+  const orchestratorEntered = new Promise(resolve => { entered = resolve; });
+  const orchestratorHeld = new Promise(resolve => { release = resolve; });
+  let claims = 0;
+  const pieces = {
+    orchestrator: { async wake() { entered(); await orchestratorHeld; } },
+    delivery: { async processNext() { claims++; return null; } },
+    writebackWorker: { async wake() {} }, wakeFinalArchive: async () => {}};
+  const stuck = runVmPmoTick(pieces);
+  await orchestratorEntered;
+  const first = claims;
+  // A job enqueued mid-plan is claimed on the next tick, not when the stuck pass finally settles.
+  const second = runVmPmoTick(pieces);
+  const deadline = Date.now() + 2_000;
+  while (claims === first && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
+  assert.ok(claims > first, "the second tick waited for the stuck pass");
+  release();
+  await Promise.all([stuck, second]);
+});
+
+test("a delivery failure fails the tick after the orchestrator pass and is never an unhandled rejection", async () => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const unhandled = [];
+  const onUnhandled = error => unhandled.push(error);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const tick = runVmPmoTick({
+      orchestrator: { async wake() { await held; } },
+      delivery: { async processNext() {
+        throw Object.assign(new Error("upload unavailable"), { code: "VM_DELIVERY_REMOTE_UNAVAILABLE" }); } },
+      writebackWorker: { async wake() {} }, wakeFinalArchive: async () => {}});
+    const settled = assert.rejects(tick, { code: "VM_DELIVERY_REMOTE_UNAVAILABLE" });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(unhandled, [], "the delivery rejection escaped while the orchestrator pass ran");
+    release();
+    await settled;
+  } finally { process.off("unhandledRejection", onUnhandled); }
+});
+
+test("a tick registers its delivery drain so close can wait for it", async () => {
+  let release, entered;
+  const drainEntered = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const passes = new Set();
+  const tick = runVmPmoTick({
+    orchestrator: { async wake() {} },
+    delivery: { async processNext() { entered(); await held; return null; } },
+    writebackWorker: { async wake() {} }, wakeFinalArchive: async () => {}, passes});
+  await drainEntered;
+  assert.equal(passes.size, 1, "the drain was not registered for close to await");
+  release();
+  await tick;
+  assert.equal(passes.size, 0);
 });
