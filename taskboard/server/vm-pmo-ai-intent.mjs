@@ -55,6 +55,10 @@ export function buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, his
     `- 修正包（先读它，只读）：${history.repair.packetPath}`,
     "  failed_checks 是质检看到的问题和证据；evidence 列出相关文件及 sha256；rejected 是包拒绝上一版意图的原文原因；",
     "  previous_repairs 是以往各轮修正的结论，已经试过且失败的做法不要再试。",
+    ...(history.repair.previousIntentPath ? [
+      `- 上一轮剪辑意图（已归档，只读）：${history.repair.previousIntentPath}`,
+      `  先把它复制为 ${context.intent_path}，再在副本上只改和失败项有关的部分；不要从头重写。`,
+    ] : []),
     ...(history.repair.cutEvidenceManifest ? [
       `- 接缝证据（只读）：${history.repair.cutEvidenceManifest}`,
       "  每个接缝有前后文字、拼图（左半为接缝前、右半为接缝后；right_is_last_frame 表示右半是成片最后一帧）和前后波形。",
@@ -156,7 +160,9 @@ export function createVmPmoAiIntentRunner({ codexExecutable, model, environment 
       || typeof repair.stage !== "string" || typeof repair.errorCode !== "string"
       || typeof repair.packetPath !== "string" || !path.isAbsolute(repair.packetPath)
       || repair.cutEvidenceManifest != null && (typeof repair.cutEvidenceManifest !== "string"
-        || !path.isAbsolute(repair.cutEvidenceManifest)))) throw failure("VM_PMO_RUN_INPUT_INVALID");
+        || !path.isAbsolute(repair.cutEvidenceManifest))
+      || repair.previousIntentPath != null && (typeof repair.previousIntentPath !== "string"
+        || !path.isAbsolute(repair.previousIntentPath)))) throw failure("VM_PMO_RUN_INPUT_INVALID");
     const prompt = buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, history, resumed: Boolean(resumeThreadId) });
     // Evidence commands are local; the session's own shell never needs the network.
     const args = ["exec", ...VM_PMO_AI_SESSION_ISOLATION, "--json", "--color", "never", "--skip-git-repo-check", "-C", context.run_dir,

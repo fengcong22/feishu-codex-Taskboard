@@ -499,7 +499,9 @@ test("a repair round points the session at the repair packet and seam evidence a
   const { sessionDir, context, root } = await sessionFixture(t);
   const packetPath = path.join(root, "repair", "repair-packet.json");
   const manifest = path.join(root, "repair", "seams", "manifest.json");
-  const repair = { round: 2, stage: "qa", errorCode: "VM_PMO_QA_FAILED", packetPath, cutEvidenceManifest: manifest };
+  const previousIntentPath = path.join(root, "repairs", "attempt-1-round-1", "edit-intent.json");
+  const repair = { round: 2, stage: "qa", errorCode: "VM_PMO_QA_FAILED", packetPath, cutEvidenceManifest: manifest,
+    previousIntentPath };
   const first = fakeTurn({ events: [{ type: "thread.started", thread_id: "thread-old" }] });
   const runner = createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn: first.spawnTurn });
   const result = await runner.run({ context, packageRoot: "E:/pkg", pythonPath: "C:/py.exe", sessionDir,
@@ -513,6 +515,8 @@ test("a repair round points the session at the repair packet and seam evidence a
   assert.match(first.seen.prompt, /逐个接缝核对/u);
   assert.match(first.seen.prompt, /误报/u);
   assert.match(first.seen.prompt, /Taskboard 会重新渲染/u);
+  assert.ok(first.seen.prompt.includes(previousIntentPath));
+  assert.match(first.seen.prompt, /不要从头重写/u);
   assert.deepEqual(first.seen.args.slice(first.seen.args.indexOf("resume")), ["resume", "thread-old", "-"]);
 
   // Without per-seam evidence the packet is still named, but no seam checklist is promised.
@@ -526,7 +530,8 @@ test("a repair round points the session at the repair packet and seam evidence a
   assert.doesNotMatch(second.seen.prompt, /逐个接缝核对/u);
 
   for (const bad of [{ ...repair, round: 1 }, { ...repair, packetPath: "repair-packet.json" },
-    { ...repair, cutEvidenceManifest: "seams/manifest.json" }, { ...repair, errorCode: undefined }]) {
+    { ...repair, cutEvidenceManifest: "seams/manifest.json" }, { ...repair, errorCode: undefined },
+    { ...repair, previousIntentPath: "edit-intent.json" }]) {
     await assert.rejects(runner.run({ context, packageRoot: "E:/pkg", pythonPath: "C:/py.exe", sessionDir,
       resumeThreadId: "thread-old", history: { repair: bad } }), { code: "VM_PMO_RUN_INPUT_INVALID" });
   }
