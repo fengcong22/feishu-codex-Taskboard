@@ -1190,6 +1190,117 @@ test("a QA stop reruns only QA once on the same MP4 and keeps the first render s
   }
 });
 
+/** A run whose render step fails with `codes` in turn (null = rendered), with the repair loop on. */
+async function repairFixture(t, { codes, budget = { totalMs: 3 * 60 * 60 * 1000, sessions: 8 }, prepared = "packet" }) {
+  const x = await fixture(t);
+  await x.f.register({ taskId: "task_vm" });
+  x.setApproval("ready");
+  const repairs = [];
+  let renders = 0;
+  x.dependencies.repairBudget = budget;
+  x.dependencies.prepareRepair = async (input) => {
+    repairs.push(input);
+    if (prepared === null) return null;
+    return { packetPath: path.join(os.tmpdir(), `packet-${input.round}.json`),
+      previousIntentPath: path.join(os.tmpdir(), `intent-${input.round}.json`),
+      cutEvidenceManifest: path.join(os.tmpdir(), `cuts-${input.round}.json`) };
+  };
+  x.dependencies.runOffline = async ({ mode, onStarted }) => {
+    x.calls.push([mode]);
+    await onStarted({ mode, pid: 42, startedAt: new Date(1_700_000_000_000 + x.calls.length * 1000).toISOString() });
+    if (mode === "plan") return { status: "ready", planSha256: "d".repeat(64) };
+    const code = codes[renders++] ?? null;
+    return code ? { status: "failed", errorCode: code }
+      : { status: "rendered", planSha256: "d".repeat(64), artifact: x.artifact };
+  };
+  await x.restart();
+  return { x, repairs };
+}
+
+test("a failed QA goes back to the planning AI with a repair packet and the repaired round is delivered", async (t) => {
+  const { x, repairs } = await repairFixture(t, { codes: ["VM_PMO_QA_FAILED"] });
+  const requeued = await x.f.pump("run_vm");
+  assert.deepEqual([requeued.state, requeued.errorCode], ["prepared", null]);
+  assert.equal(repairs.length, 1);
+  assert.deepEqual([repairs[0].round, repairs[0].stage, repairs[0].errorCode], [2, "qa", "VM_PMO_QA_FAILED"]);
+  assert.deepEqual(requeued.repairPending, { round: 2, stage: "qa", errorCode: "VM_PMO_QA_FAILED", sessionIndex: 1,
+    packetPath: path.join(os.tmpdir(), "packet-2.json"), previousIntentPath: path.join(os.tmpdir(), "intent-2.json"),
+    cutEvidenceManifest: path.join(os.tmpdir(), "cuts-2.json") });
+  // The first round's plan and render outcomes are gone; its planning session is recorded.
+  for (const key of ["planStartedAt", "planSha256", "runnerStartedAt", "renderResult"])
+    assert.equal(requeued[key], undefined, key);
+  assert.deepEqual(requeued.repairHistory.map((entry) => [entry.round, entry.stage, entry.errorCode, entry.outcome,
+    entry.charged]), [[1, "plan", null, "completed", true]]);
+
+  assert.equal((await x.f.pump("run_vm")).state, "delivery_pending");
+  const done = x.f.get("run_vm");
+  assert.deepEqual(done.repairHistory.map((entry) => [entry.round, entry.stage, entry.errorCode]),
+    [[1, "plan", null], [2, "qa", "VM_PMO_QA_FAILED"]]);
+  assert.equal(x.calls.filter(([kind]) => kind === "plan").length, 2);
+  assert.equal(x.calls.filter(([kind]) => kind === "render").length, 2);
+  assert.equal(x.calls.filter(([kind]) => kind === "prepare").length, 1, "a repair never re-prepares the input");
+});
+
+test("a hard stop, a run that is not AI intent and a spent budget still stop for a person", async (t) => {
+  const hard = await repairFixture(t, { codes: ["VM_APPROVAL_REJECTED"] });
+  const stopped = await hard.x.f.pump("run_vm");
+  assert.deepEqual([stopped.state, stopped.errorCode], ["blocked", "VM_APPROVAL_REJECTED"]);
+  assert.equal(hard.repairs.length, 0);
+
+  const rule = await repairFixture(t, { codes: ["VM_PMO_QA_FAILED"], prepared: null });
+  const ruleStopped = await rule.x.f.pump("run_vm");
+  assert.deepEqual([ruleStopped.state, ruleStopped.errorCode], ["blocked", "VM_PMO_QA_FAILED"]);
+  assert.equal(rule.repairs.length, 1);
+  assert.equal(ruleStopped.repairPending, undefined);
+
+  // One session allowed: the first planning session spends it.
+  const spent = await repairFixture(t, { codes: ["VM_PMO_QA_FAILED"], budget: { totalMs: 3 * 60 * 60 * 1000, sessions: 1 } });
+  const spentStopped = await spent.x.f.pump("run_vm");
+  assert.deepEqual([spentStopped.state, spentStopped.errorCode], ["blocked", "VM_PMO_QA_FAILED"]);
+  assert.equal(spent.repairs.length, 0);
+});
+
+test("a spent budget delivers the best archived round through normal delivery, or stops when there is none", async (t) => {
+  const spent = { totalMs: 3 * 60 * 60 * 1000, sessions: 1 };
+  const best = { round: 1, planSha256: "d".repeat(64), qaSha256: "e".repeat(64) };
+  const { x } = await repairFixture(t, { codes: ["VM_PMO_QA_FAILED"], budget: spent });
+  const asked = [];
+  x.dependencies.deliverBestRound = async (input) => {
+    asked.push(input);
+    return { ...best, renderResult: { status: "rendered", planSha256: best.planSha256, artifact: x.artifact } };
+  };
+  await x.restart();
+  const delivered = await x.f.pump("run_vm");
+  assert.deepEqual([delivered.state, delivered.errorCode], ["delivery_pending", null]);
+  assert.deepEqual(delivered.repairDelivery, best);
+  assert.equal(delivered.planSha256, best.planSha256);
+  assert.deepEqual([asked.length, asked[0].round, asked[0].stage, asked[0].errorCode], [1, 1, "qa", "VM_PMO_QA_FAILED"]);
+  assert.equal(asked[0].decision.next, "deliver_best");
+  assert.equal(x.calls.filter(([kind]) => kind === "artifact").length, 1);
+
+  // No usable round: stop for a person, exactly as before.
+  const none = await repairFixture(t, { codes: ["VM_PMO_QA_FAILED"], budget: spent });
+  none.x.dependencies.deliverBestRound = async () => null;
+  await none.x.restart();
+  const stopped = await none.x.f.pump("run_vm");
+  assert.deepEqual([stopped.state, stopped.errorCode], ["blocked", "VM_PMO_QA_FAILED"]);
+  assert.equal(stopped.repairDelivery, undefined);
+
+  // A planning failure has no render to deliver under; the hook is not asked.
+  const plan = await repairFixture(t, { codes: [], budget: spent });
+  let planAsked = 0;
+  plan.x.dependencies.deliverBestRound = async () => { planAsked += 1; return null; };
+  plan.x.setPlanResult({ status: "blocked", errorCode: "INTENT_RULE_MISMATCH" });
+  plan.x.dependencies.runOffline = async ({ mode, onStarted }) => {
+    await onStarted({ mode, pid: 42, startedAt: new Date(1_700_000_000_000).toISOString() });
+    return { status: "blocked", errorCode: "INTENT_RULE_MISMATCH" };
+  };
+  await plan.x.restart();
+  const planStopped = await plan.x.f.pump("run_vm");
+  assert.deepEqual([planStopped.state, planStopped.errorCode], ["blocked", "INTENT_RULE_MISMATCH"]);
+  assert.equal(planAsked, 0);
+});
+
 test("a QA rerun is allowed once, waits on the switch, and not for other stops", async (t) => {
   const x = await fixture(t);
   await x.f.register({ taskId: "task_vm" });

@@ -47,6 +47,30 @@ export function buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, his
       "- 本轮的源视频就是上一轮交付的成片，时间以本轮源视频为准；input.json 的 prior_rounds 里有以往各轮的原意见。",
     ]),
   ] : [];
+  // A repair round (T1 loop): the last round's output failed render, QA or review. The session reads
+  // the packet's evidence and fixes the plan; it never renders, and a false alarm is argued, not cut around.
+  const repair = history?.repair ? [
+    "",
+    `修正轮（第 ${history.repair.round} 轮）：上一轮在 ${history.repair.stage} 阶段失败，错误码 ${history.repair.errorCode}。`,
+    `- 修正包（先读它，只读）：${history.repair.packetPath}`,
+    "  failed_checks 是质检看到的问题和证据；evidence 列出相关文件及 sha256；rejected 是包拒绝上一版意图的原文原因；",
+    "  previous_repairs 是以往各轮修正的结论，已经试过且失败的做法不要再试。",
+    ...(history.repair.previousIntentPath ? [
+      `- 上一轮剪辑意图（已归档，只读）：${history.repair.previousIntentPath}`,
+      `  先把它复制为 ${context.intent_path}，再在副本上只改和失败项有关的部分；不要从头重写。`,
+    ] : []),
+    ...(history.repair.cutEvidenceManifest ? [
+      `- 接缝证据（只读）：${history.repair.cutEvidenceManifest}`,
+      "  每个接缝有前后文字、拼图（左半为接缝前、右半为接缝后；right_is_last_frame 表示右半是成片最后一帧）和前后波形。",
+      "  逐个接缝核对：话是否说完、有没有切掉半个字或半句、画面是否跳变、有没有残留口误和重复。",
+    ] : []),
+    "- 对每个失败项先下判断，并写进最终报告：",
+    "  1. 规划错误：修改 edit-intent.json，处理到这一项消失为止；",
+    "  2. 误报：用证据说明为什么画面/声音其实没有问题，不要为了让检查通过而改动本来正确的剪辑；",
+    "  3. 环境或工具问题：写明现象和证据，不要靠改剪辑绕过去。",
+    "- 修正时只动和失败项有关的部分，上一轮已经正确的处理保持不变。",
+    "- 改完后反复运行 intent validate 直到没有问题。不要运行 render，Taskboard 会重新渲染并质检。",
+  ] : [];
   const images = history?.imagePaths?.length ? [
     "",
     "审核截图（已作为图片附在本条消息里，文件也在运行目录中，供对照意见理解画面位置）：",
@@ -54,9 +78,11 @@ export function buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, his
     "截图只用来理解意见指的是哪里；时间和画面仍须用证据命令取证，不能凭截图估计时间。",
   ] : [];
   return [
-    resumed
-      ? "这是同一条记录的新一轮审核修改。你在上一轮写过这条视频的剪辑意图；请沿用你对素材和规则的理解，按新的意见在本轮运行目录重新完成规划。"
-      : "你在为 auto-cut-slicing 执行一次 VM/PMO 剪辑规划。",
+    history?.repair
+      ? "这是同一条视频的修正轮。上一轮按你的剪辑意图渲染出的成片没有通过检查；请沿用你对素材和规则的理解，按修正包里的证据修正剪辑意图。"
+      : resumed
+        ? "这是同一条记录的新一轮审核修改。你在上一轮写过这条视频的剪辑意图；请沿用你对素材和规则的理解，按新的意见在本轮运行目录重新完成规划。"
+        : "你在为 auto-cut-slicing 执行一次 VM/PMO 剪辑规划。",
     "",
     `包仓库：${packageRoot}（只读；下面提到的文档都在这里）`,
     `运行目录：${context.run_dir}（你的工作目录，唯一可写的位置）`,
@@ -80,6 +106,7 @@ export function buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, his
     "（沙箱按当前目录决定写入身份，换目录后会无法覆盖之前写的证据文件），",
     `\`--context\` 写意图上下文的绝对路径 ${context.intent_context_path}。证据文件会写进 ${context.evidence_dir}${path.sep}。`,
     ...previous,
+    ...repair,
     ...images,
     "",
     "边界：",
@@ -128,6 +155,14 @@ export function createVmPmoAiIntentRunner({ codexExecutable, model, environment 
       throw failure("VM_PMO_RUN_INPUT_INVALID");
     const images = Array.isArray(history?.imagePaths) ? history.imagePaths : [];
     if (images.some((file) => typeof file !== "string" || !path.isAbsolute(file))) throw failure("VM_PMO_RUN_INPUT_INVALID");
+    const repair = history?.repair ?? null;
+    if (repair !== null && (!Number.isSafeInteger(repair.round) || repair.round < 2
+      || typeof repair.stage !== "string" || typeof repair.errorCode !== "string"
+      || typeof repair.packetPath !== "string" || !path.isAbsolute(repair.packetPath)
+      || repair.cutEvidenceManifest != null && (typeof repair.cutEvidenceManifest !== "string"
+        || !path.isAbsolute(repair.cutEvidenceManifest))
+      || repair.previousIntentPath != null && (typeof repair.previousIntentPath !== "string"
+        || !path.isAbsolute(repair.previousIntentPath)))) throw failure("VM_PMO_RUN_INPUT_INVALID");
     const prompt = buildVmPmoAiIntentPrompt({ packageRoot, pythonPath, context, history, resumed: Boolean(resumeThreadId) });
     // Evidence commands are local; the session's own shell never needs the network.
     const args = ["exec", ...VM_PMO_AI_SESSION_ISOLATION, "--json", "--color", "never", "--skip-git-repo-check", "-C", context.run_dir,

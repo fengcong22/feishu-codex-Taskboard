@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import {validateVmPmoManualRevision} from "./vm-pmo-manual-revision.mjs";
+import { decideVmPmoRepair, validRepairHistory } from "./vm-pmo-repair.mjs";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/u;
 const HASH = /^[a-f0-9]{64}$/u;
@@ -21,7 +22,9 @@ const PAYLOAD_KEYS = new Set(["binding", "approvalStatus", "acquisition", "prepa
   "runnerStartedAt", "processingNotified", "planSha256", "renderResult", "artifactId", "deliveredFileToken", "completedAt",
   "planAttempt", "retryHistory", "renderRetryHistory", "renderRetryLaunchAt", "renderRetryStartedAt",
   "manualRevision", "downloadFailure", "manualSource", "materialsReadyNotified", "authRequiredSince", "aiRetryHistory",
-  "stepTimeoutRetryHistory", "qaRetryHistory", "qaRetryStartedAt", "qaReviewRetryHistory", "qaReviewStartedAt"]);
+  "stepTimeoutRetryHistory", "qaRetryHistory", "qaRetryStartedAt", "qaReviewRetryHistory", "qaReviewStartedAt",
+  // T1 repair loop: one entry per AI session (planning or repair), see vm-pmo-repair.mjs.
+  "repairHistory", "repairPending", "repairDelivery"]);
 // QA stops a human may rerun once on the same rendered MP4: a report an older Taskboard could not
 // read, or a check an older package judged wrongly. Render and plan are never repeated.
 // VM_PMO_QA_BLOCKED is only reopened when QA could not transcribe the MP4 (see the runtime's archiveQa).
@@ -58,6 +61,40 @@ function packageAlias(value) {
     && !/^[./\\]/u.test(value) && !/[\s\u0000-\u001f\u007f"'`:$<>|]/u.test(value);
 }
 function hash(value) { return createHash("sha256").update(value).digest("hex"); }
+// T1 repair loop: the repair the next planning session is asked to make. It stays in the payload;
+// it is pending while repairHistory has exactly `sessionIndex` entries (the next session's slot).
+const REPAIR_STAGES = new Set(["plan", "render", "qa", "qa_review"]);
+const REPAIR_PENDING_KEYS = ["round", "stage", "errorCode", "sessionIndex", "packetPath", "previousIntentPath",
+  "cutEvidenceManifest"];
+function validRepairPending(value) {
+  const absolute = (file) => typeof file === "string" && path.isAbsolute(file);
+  return object(value) && Object.keys(value).length === REPAIR_PENDING_KEYS.length
+    && REPAIR_PENDING_KEYS.every((key) => Object.hasOwn(value, key))
+    && Number.isSafeInteger(value.round) && value.round >= 2 && value.round <= 64
+    && REPAIR_STAGES.has(value.stage) && typeof value.errorCode === "string" && CODE.test(value.errorCode)
+    && Number.isSafeInteger(value.sessionIndex) && value.sessionIndex >= 0 && absolute(value.packetPath)
+    && (value.previousIntentPath === null || absolute(value.previousIntentPath))
+    && (value.cutEvidenceManifest === null || absolute(value.cutEvidenceManifest));
+}
+// T1 repair loop, budget spent: the archived round that was restored and delivered instead.
+const REPAIR_DELIVERY_KEYS = ["round", "planSha256", "qaSha256"];
+function validRepairDelivery(value) {
+  return object(value) && Object.keys(value).length === REPAIR_DELIVERY_KEYS.length
+    && REPAIR_DELIVERY_KEYS.every((key) => Object.hasOwn(value, key))
+    && Number.isSafeInteger(value.round) && value.round >= 1 && value.round <= 64
+    && HASH.test(value.planSha256) && HASH.test(value.qaSha256);
+}
+/** Which stage a render-step failure belongs to, for the repair packet. */
+function repairStage(code) {
+  if (code.startsWith("QA_REVIEW_")) return "qa_review";
+  if (code.startsWith("VM_PMO_QA_") || code.startsWith("QA_")) return "qa";
+  return "render";
+}
+// A repair requeues the attempt at `prepared`: analyze and evidence stay, every plan/render outcome goes.
+const REPAIR_CLEARED = Object.freeze(Object.fromEntries(["planStartedAt", "planSha256", "runnerStartedAt",
+  "renderResult", "renderRetryHistory", "renderRetryLaunchAt", "renderRetryStartedAt", "qaRetryHistory",
+  "qaRetryStartedAt", "qaReviewRetryHistory", "qaReviewStartedAt"].map((key) => [key, undefined])));
+
 function safeCode(error, fallback = "VM_PMO_OPERATION_FAILED") {
   return typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{1,100}$/u.test(error.code) ? error.code : fallback;
 }
@@ -186,6 +223,15 @@ function checkedResult(result, mode, previousPlanSha256) {
 export function createVmPmoOrchestrator({ database, bindings, canExecute, acquireSlot, prepareInput,
   runOffline, recoverOffline, registerArtifact, delivery, verifyRetryInput, validateSavedPlan,
   archiveQa = async () => { throw failure("VM_PMO_RETRY_NOT_ALLOWED"); },
+  // T1 repair loop, both or neither: `repairBudget` from resolveVmPmoRepairBudget, and
+  // `prepareRepair({run, round, stage, errorCode, decision})` which archives the round, writes the
+  // repair packet and returns {packetPath, previousIntentPath, cutEvidenceManifest}, or null for a run
+  // that is not AI intent (it then stops as before).
+  repairBudget = null, prepareRepair = null,
+  // Budget spent: `deliverBestRound({run, round, stage, errorCode, decision})` archives the failed round,
+  // restores the best archived one and returns {round, planSha256, qaSha256, renderResult}, or null
+  // when no round rendered a usable file (the run then stops for a person).
+  deliverBestRound = null,
   onRunStarted = async () => {},
   onCompleted = async () => {}, onAttention = async () => {},
   materialEdges = async () => ({}), onMaterialsReady = async () => {}, onDownloadFailed = async () => {},
@@ -248,6 +294,11 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
         && checkedResult(payload.renderResult, "render", payload.planSha256).status !== "rendered")
         throw failure("VM_PMO_STATE_INVALID");
       if (payload.manualRevision !== undefined) validateVmPmoManualRevision(payload.manualRevision);
+      if (payload.repairHistory !== undefined && !validRepairHistory(payload.repairHistory)
+        || payload.repairPending !== undefined && !validRepairPending(payload.repairPending)
+        || payload.repairDelivery !== undefined && (!validRepairDelivery(payload.repairDelivery)
+          || payload.repairDelivery.planSha256 !== payload.planSha256))
+        throw failure("VM_PMO_STATE_INVALID");
       if (payload.downloadFailure !== undefined && !downloadFailureValue(payload.downloadFailure)
         || payload.manualSource !== undefined && !manualSourceValue(payload.manualSource)
         || payload.materialsReadyNotified !== undefined && payload.materialsReadyNotified !== true
@@ -835,6 +886,71 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
     }
     return run;
   }
+  const repairEnabled = () => repairBudget !== null && typeof prepareRepair === "function";
+  /** One entry per planning session in repairHistory; the pending repair (if any) names its round. */
+  function recordSession(run, owner, checked) {
+    const history = run.repairHistory ?? [];
+    const pending = run.repairPending?.sessionIndex === history.length ? run.repairPending : null;
+    const code = checked.status === "ready" ? null : checked.errorCode;
+    const entry = { round: pending ? pending.round : 1, stage: pending ? pending.stage : "plan",
+      errorCode: pending ? pending.errorCode : null, startedAt: run.planStartedAt,
+      finishedAt: new Date(now()).toISOString(),
+      outcome: code === null ? "completed" : code === "AI_INTENT_TIMEOUT" ? "timeout" : "failed",
+      charged: !AI_SETUP_BLOCKS.has(code) };
+    const next = [...history, entry];
+    // A history the module would refuse is never written; the run keeps its last valid one.
+    if (!validRepairHistory(next)) return run;
+    return update(run.runId, owner, run.state, { repairHistory: next });
+  }
+  function requeueForRepair(run, owner, pending) {
+    return update(run.runId, owner, "prepared", { ...REPAIR_CLEARED, repairPending: pending }, null, 0);
+  }
+  /** Budget spent after a render-step failure: the best archived round rejoins normal delivery at
+   * `rendered`. A planning failure has no render start to register under, so it still stops. */
+  async function deliverBest(run, owner, mode, errorCode, decision, block) {
+    if (mode === "plan" || typeof deliverBestRound !== "function" || !run.runnerStartedAt) return block();
+    const history = run.repairHistory ?? [];
+    const round = Math.max(1, ...history.map((entry) => entry.round));
+    const stage = repairStage(errorCode);
+    const best = await deliverBestRound({ run, round, stage, errorCode, decision });
+    if (best === null) return block();
+    const repairDelivery = { round: best?.round, planSha256: best?.planSha256, qaSha256: best?.qaSha256 };
+    if (!validRepairDelivery(repairDelivery)) throw failure("VM_PMO_REPAIR_INVALID");
+    let checked;
+    try { checked = checkedResult(best.renderResult, "render", best.planSha256); }
+    catch { throw failure("VM_PMO_REPAIR_INVALID"); }
+    if (checked.status !== "rendered") throw failure("VM_PMO_REPAIR_INVALID");
+    return update(run.runId, owner, "rendered", { repairPending: undefined, planSha256: best.planSha256,
+      renderResult: checked, repairDelivery });
+  }
+  /** A failed step goes back to the planning AI unless it is a hard stop; once the budget is spent
+   * the best archived round is delivered (render-step failures only). */
+  async function failedStep(run, owner, mode, errorCode) {
+    const block = () => update(run.runId, owner, "blocked", {}, errorCode);
+    if (!repairEnabled()) return block();
+    const history = run.repairHistory ?? [];
+    let decision;
+    try { decision = decideVmPmoRepair({ errorCode, history, budget: repairBudget, now: now() }); }
+    catch { return block(); }
+    const previous = run.repairPending ?? null;
+    if (decision.next === "retry_environment") {
+      // Nothing was planned: the same repair (or the first planning) runs again, uncharged.
+      if (mode !== "plan") return block();
+      return requeueForRepair(run, owner, previous ? { ...previous, sessionIndex: history.length } : undefined);
+    }
+    if (decision.next === "deliver_best") return deliverBest(run, owner, mode, errorCode, decision, block);
+    if (decision.next !== "repair") return block();
+    const round = Math.max(1, ...history.map((entry) => entry.round)) + 1;
+    const stage = mode === "plan" ? "plan" : repairStage(errorCode);
+    // A failure to archive or write the packet is not swallowed: execute() records it on the run.
+    const prepared = await prepareRepair({ run, round, stage, errorCode, decision });
+    if (prepared === null) return block();
+    const pending = { round, stage, errorCode, sessionIndex: history.length,
+      packetPath: prepared?.packetPath, previousIntentPath: prepared?.previousIntentPath ?? null,
+      cutEvidenceManifest: prepared?.cutEvidenceManifest ?? null };
+    if (!validRepairPending(pending)) throw failure("VM_PMO_REPAIR_INVALID");
+    return requeueForRepair(run, owner, pending);
+  }
   async function offline(run, owner, mode, signal, recovering) {
     const key = mode === "plan" ? "planStartedAt" : mode === "qa" ? "qaRetryStartedAt"
       : mode === "qa-review" ? "qaReviewStartedAt" : "runnerStartedAt";
@@ -882,7 +998,8 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
     if (!result && recovering) throw failure("VM_PMO_RUN_OUTCOME_UNKNOWN");
     if (!started) throw failure("VM_PMO_START_NOT_CONFIRMED");
     const checked = checkedResult(result, mode, mode === "plan" ? null : run.planSha256);
-    if (["blocked", "failed"].includes(checked.status)) return update(run.runId, owner, "blocked", {}, checked.errorCode);
+    if (mode === "plan" && repairEnabled()) run = recordSession(run, owner, checked);
+    if (["blocked", "failed"].includes(checked.status)) return failedStep(run, owner, mode, checked.errorCode);
     return mode === "plan" ? update(run.runId, owner, "planned", { planSha256: checked.planSha256 })
       : update(run.runId, owner, "rendered", { renderResult: checked });
   }

@@ -17,6 +17,8 @@ import { readVmPmoAiTranscript } from "./vm-pmo-ai-transcript.mjs";
 import { validateVmPmoInput, validateVmPmoInputSnapshot, validateVmPmoPlan, validateVmPmoRender, VM_PMO_QA_RESULT,
   VM_PMO_QA_REVIEW_RESULT } from "./vm-pmo-result-validator.mjs";
 import { archiveVmPmoQa, vmPmoBlockedQaCode } from "./vm-pmo-qa-archive.mjs";
+import { deliveryNote, resolveVmPmoRepairBudget } from "./vm-pmo-repair.mjs";
+import { deliverVmPmoBestRound, prepareVmPmoRepairRound } from "./vm-pmo-repair-prepare.mjs";
 import { createVmMp4DeliveryService } from "./vm-mp4-delivery.mjs";
 import { createVmStageWriteback, parseVmWritebackIdempotencyKey, VM_AI_NOTES_MAX_LENGTH } from "./vm-stage-writeback.mjs";
 import { createVmWritebackStore } from "./vm-writeback-store.mjs";
@@ -547,12 +549,24 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
       }
       return rounds;
     }
-    /** A review round continues the AI conversation of the round it revises, and can read its files. */
+    // T1 repair loop budget (time and planning sessions per attempt).
+    const repairBudget = resolveVmPmoRepairBudget();
+    /** The repair the next planning session must start from, or null for a first planning. */
+    function repairFor(run) {
+      const pending = run?.repairPending;
+      if (!pending?.packetPath) return null;
+      return {round: pending.round,stage: pending.stage,errorCode: pending.errorCode,packetPath: pending.packetPath,
+        previousIntentPath: pending.previousIntentPath ?? null,cutEvidenceManifest: pending.cutEvidenceManifest ?? null};
+    }
+    /** A review round continues the AI conversation of the round it revises, and can read its files.
+     * A repair round also gets its repair packet, whether or not it is a review round. */
     async function aiHistoryFor(run) {
+      const repair = repairFor(run);
+      const alone = repair ? {parentRunDir: null,resumeThreadId: null,imagePaths: [],rebased: false,repair} : null;
       const parent = run?.identity?.origin?.stageId === "review" ? run.identity.stageSnapshot?.reviewParent : null;
-      if (!parent?.runId) return null;
+      if (!parent?.runId) return alone;
       const parentRun = orchestrator.get(parent.runId);
-      if (!parentRun?.prepared?.contextPath) return null;
+      if (!parentRun?.prepared?.contextPath) return alone;
       const parentRunDir = path.dirname(parentRun.prepared.contextPath);
       const sessions = path.join(path.dirname(parentRunDir), "ai-sessions");
       let latest = null;
@@ -565,7 +579,7 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
         } catch {}
       }
       return {parentRunDir, resumeThreadId: latest?.thread_id ?? null, imagePaths: await reviewImagesFor(run),
-        rebased: Boolean(run.identity.stageSnapshot?.reviewSource)};
+        rebased: Boolean(run.identity.stageSnapshot?.reviewSource), repair};
     }
     /** Downloads the frozen review screenshots once per run, beside (not inside) the AI-writable attempt
      * directory, and re-verifies their recorded SHA-256 on every later use. */
@@ -772,6 +786,16 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
       const lines = [`【AI 处理说明 · ${round}】`];
       if (run.state === "completed") lines.push("结果：已生成并上传成片，请审核。需要调整时在审核意见里补充说明，下一轮会接着这次的处理继续改。");
       else lines.push(`结果：已停止，没有生成成片（${run.errorCode ?? run.state}）。请在剪辑要求或审核意见里补充说明后重新触发。`);
+      if (run.repairDelivery) {
+        // The delivered MP4 is an earlier round's: say which, and what its QA still left open.
+        let report = null;
+        try {
+          const bound = await boundFor(run.prepared.runnerOptions,{runId:run.runId,taskId:run.taskId,
+            planAttempt:run.planAttempt ?? 1,inputSha256:run.prepared.inputSha256});
+          report = JSON.parse(await readFile(bound.context.qa_path,"utf8"));
+        } catch {}
+        lines.push("", deliveryNote({round: run.repairDelivery.round,aiOverrides: []},report));
+      }
       if (ai.report) lines.push("", ai.report);
       if (review?.blockers?.length) {
         lines.push("", "阻断明细：");
@@ -1018,11 +1042,42 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
           throw fail("VM_PMO_RETRY_NOT_ALLOWED");
         await archiveVmPmoQa(bound.context);
       },
+      // T1 repair loop: the failed round is moved beside the attempt and the packet the next planning
+      // session reads first is written into that archived round. Only an AI-intent run is repaired.
+      repairBudget,
+      prepareRepair: async ({run,round,stage,errorCode}) => {
+        if (aiIntent === null) return null;
+        const options = {...run.prepared.runnerOptions,runId:run.runId,taskId:run.taskId,
+          planAttempt:run.planAttempt ?? 1,inputSha256:run.prepared.inputSha256};
+        const bound = await boundFor(options,{runId:run.runId,taskId:run.taskId,
+          planAttempt:options.planAttempt,inputSha256:options.inputSha256});
+        return prepareVmPmoRepairRound({context: bound.context,run,round,stage,errorCode,budget: repairBudget});
+      },
+      // Budget spent: the best archived round is moved back and rejoins delivery. Its QA may have
+      // failed (that is why the loop went on), so it is validated against its own plan with QA skipped.
+      deliverBestRound: async ({run,round}) => {
+        if (aiIntent === null) return null;
+        const options = {...run.prepared.runnerOptions,runId:run.runId,taskId:run.taskId,
+          planAttempt:run.planAttempt ?? 1,inputSha256:run.prepared.inputSha256};
+        const bound = await boundFor(options,{runId:run.runId,taskId:run.taskId,
+          planAttempt:options.planAttempt,inputSha256:options.inputSha256});
+        return deliverVmPmoBestRound({context: bound.context,run,round,
+          validateRestored: () => validateVmPmoRender({...options,ffprobePath,ffmpegPath,expectedBound: bound,qa: "skip"})});
+      },
       registerArtifact: async ({run,prepared,result}) => {
         trustedRun(run.runId);
         const bound = await boundFor(prepared.runnerOptions,{runId:run.runId,taskId:run.taskId,
           planAttempt:run.planAttempt ?? 1,inputSha256:prepared.inputSha256});
-        const validated = await validateVmPmoRender({...prepared.runnerOptions,ffprobePath,ffmpegPath,expectedBound: bound});
+        // A round delivered on a spent repair budget keeps the QA it was archived with; only that exact
+        // report lets its MP4 through without a passing QA.
+        const restored = run.repairDelivery ?? null;
+        if (restored) {
+          let qaSha256 = null;
+          try {qaSha256 = digest(await readFile(bound.context.qa_path));} catch {}
+          if (qaSha256 !== restored.qaSha256 || restored.planSha256 !== run.planSha256) throw fail("VM_PMO_ARTIFACT_INVALID");
+        }
+        const validated = await validateVmPmoRender({...prepared.runnerOptions,ffprobePath,ffmpegPath,expectedBound: bound,
+          ...(restored ? {qa: "skip"} : {})});
         if (validated.status !== "rendered" || validated.planSha256 !== run.planSha256 || !same(validated.artifact,result.artifact))
           throw fail("VM_PMO_ARTIFACT_INVALID");
         const artifact = {...validated.artifact,filename: prepared.outputFilename,validationStatus: "verified"};
