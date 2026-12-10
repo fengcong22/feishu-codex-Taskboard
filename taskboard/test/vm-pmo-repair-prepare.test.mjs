@@ -7,7 +7,7 @@ import path from "node:path";
 
 import { prepareVmPmoRunInput } from "../server/vm-pmo-run-input.mjs";
 import { validateVmPmoInput } from "../server/vm-pmo-result-validator.mjs";
-import { prepareVmPmoRepairRound } from "../server/vm-pmo-repair-prepare.mjs";
+import { deliverVmPmoBestRound, prepareVmPmoRepairRound } from "../server/vm-pmo-repair-prepare.mjs";
 import { repairRoundDir } from "../server/vm-pmo-repair-archive.mjs";
 
 const sha = value => createHash("sha256").update(value).digest("hex");
@@ -60,7 +60,7 @@ async function failedRound(t) {
   await writeFile(path.join(session, "report.txt"), "plan done\n");
   await writeFile(path.join(session, "outcome.json"), "{\"outcome\":\"completed\"}\n");
 
-  const run = { runId: "run-1", planSha256: "a".repeat(64), repairHistory: [{ round: 1, stage: "plan", errorCode: null,
+  const run = { runId: "run-1", planSha256: sha("{\"plan\":\"round-1\"}\n"), repairHistory: [{ round: 1, stage: "plan", errorCode: null,
     startedAt: "2026-12-10T05:00:00.000Z", finishedAt: "2026-12-10T05:10:00.000Z", outcome: "completed", charged: true }] };
   return { context, run, session };
 }
@@ -118,4 +118,53 @@ test("a round without seam evidence names none, and round 1 is not a repair", as
 
   await assert.rejects(prepareVmPmoRepairRound({ context, run, round: 1, stage: "qa", errorCode: "VM_PMO_QA_FAILED",
     budget: BUDGET, now: NOW }), { code: "VM_PMO_RUN_INPUT_INVALID" });
+});
+
+/** Writes a rendered round into the attempt: plan, MP4 and a QA report with `failed` failed checks. */
+async function renderedRound(context, label, failed) {
+  const planText = `{"plan":"${label}"}\n`;
+  const mp4 = `mp4-${label}`;
+  const qaText = JSON.stringify({ checks: Array.from({ length: failed }, (_, index) =>
+    ({ check_id: `seam-${index}`, kind: "seam", status: "failed", detail: "切断" })) }) + "\n";
+  await writeFile(context.intent_path, `{"intent":"${label}"}\n`);
+  await writeFile(context.plan_path, planText);
+  await writeFile(context.output_path, mp4);
+  await writeFile(context.qa_path, qaText);
+  return { planSha256: sha(planText), outputSha256: sha(mp4), qaSha256: sha(qaText) };
+}
+
+test("a spent budget restores the round with the fewest failed checks and checks it is that round", async t => {
+  const { context, run } = await failedRound(t);
+  const qa = path.parse(context.qa_path);
+  await rm(path.join(qa.dir, `${qa.name}-cuts`), { recursive: true });
+  const one = await renderedRound(context, "round-1", 1);
+  await prepareVmPmoRepairRound({ context, run: { ...run, planSha256: one.planSha256 }, round: 2, stage: "qa",
+    errorCode: "VM_PMO_QA_FAILED", budget: BUDGET, now: NOW });
+  const two = await renderedRound(context, "round-2", 3);
+
+  const seen = [];
+  const restored = await deliverVmPmoBestRound({ context, run: { ...run, planSha256: two.planSha256 }, round: 2, now: NOW,
+    validateRestored: async () => { seen.push(await readFile(context.plan_path, "utf8"));
+      return { status: "rendered", planSha256: one.planSha256, artifact: { kind: "review_mp4", sha256: one.outputSha256 } }; } });
+  assert.deepEqual(restored, { round: 1, planSha256: one.planSha256, qaSha256: one.qaSha256,
+    renderResult: { status: "rendered", planSha256: one.planSha256, artifact: { kind: "review_mp4", sha256: one.outputSha256 } } });
+  // Round 1 is back in the attempt; round 2 stays archived.
+  assert.deepEqual(seen, ["{\"plan\":\"round-1\"}\n"]);
+  assert.equal(await readFile(context.output_path, "utf8"), "mp4-round-1");
+  assert.equal(await readFile(path.join(repairRoundDir(context, 2), path.basename(context.output_path)), "utf8"), "mp4-round-2");
+});
+
+test("a restored render that is not the archived round is refused, and no usable round means null", async t => {
+  const { context, run } = await failedRound(t);
+  const qa = path.parse(context.qa_path);
+  await rm(path.join(qa.dir, `${qa.name}-cuts`), { recursive: true });
+  const one = await renderedRound(context, "round-1", 1);
+  await assert.rejects(deliverVmPmoBestRound({ context, run: { ...run, planSha256: one.planSha256 }, round: 1, now: NOW,
+    validateRestored: async () => ({ status: "rendered", planSha256: one.planSha256,
+      artifact: { kind: "review_mp4", sha256: "f".repeat(64) } }) }), { code: "VM_PMO_REPAIR_INVALID" });
+
+  // A round that never rendered an MP4 cannot be delivered.
+  const bare = await failedRound(t);
+  assert.equal(await deliverVmPmoBestRound({ context: bare.context, run: bare.run, round: 1, now: NOW,
+    validateRestored: async () => assert.fail("nothing to validate") }), null);
 });

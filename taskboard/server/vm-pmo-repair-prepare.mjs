@@ -1,9 +1,12 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { buildRepairPacket, collectRepairEvidence, defaultRepairCandidates, repairBudgetState,
+import { createHash } from "node:crypto";
+
+import { buildRepairPacket, collectRepairEvidence, defaultRepairCandidates, pickDeliveryRound, repairBudgetState,
   writeRepairPacket } from "./vm-pmo-repair.mjs";
-import { archiveVmPmoRepairRound, repairRoundDir } from "./vm-pmo-repair-archive.mjs";
+import { archiveVmPmoRepairRound, listVmPmoRepairRounds, repairRoundDir,
+  restoreVmPmoRepairRound } from "./vm-pmo-repair-archive.mjs";
 import { VM_PMO_QA_RESULT, VM_PMO_QA_REVIEW_RESULT } from "./vm-pmo-result-validator.mjs";
 
 /**
@@ -76,4 +79,38 @@ export async function prepareVmPmoRepairRound({ context, run, round, stage, erro
 
   return { packetPath, previousIntentPath: summary.intent_path ?? null,
     cutEvidenceManifest: await isFile(cutsManifest) ? cutsManifest : null };
+}
+
+async function fileSha256(file) {
+  return createHash("sha256").update(await readFile(file)).digest("hex");
+}
+
+/**
+ * Budget spent: round `round` (the one that just failed) is archived like any other, the round with
+ * the fewest open problems is chosen (pickDeliveryRound never picks a broken file) and moved back.
+ * `validateRestored()` must validate the restored MP4 against its own plan with QA skipped; the
+ * restored plan, MP4 and QA report must be the bytes that round was archived with.
+ *
+ * Returns `{round, planSha256, qaSha256, renderResult}` for the orchestrator, or null when no round
+ * rendered a usable file with a plan and QA report on record.
+ */
+export async function deliverVmPmoBestRound({ context, run, round, validateRestored, now = () => new Date() }) {
+  if (!context || typeof context.run_dir !== "string" || !path.isAbsolute(context.run_dir)
+    || !run || !Number.isSafeInteger(round) || round < 1 || typeof validateRestored !== "function")
+    throw failure("VM_PMO_RUN_INPUT_INVALID");
+  await archiveVmPmoRepairRound(context, { round,
+    planSha256: HASH.test(run.planSha256 ?? "") ? run.planSha256 : null, now });
+  const candidates = (await listVmPmoRepairRounds(context)).filter((entry) =>
+    HASH.test(entry.summary.plan_sha256 ?? "") && HASH.test(entry.summary.output_sha256 ?? ""));
+  const chosen = pickDeliveryRound(candidates);
+  if (chosen === null) return null;
+  const summary = await restoreVmPmoRepairRound(context, chosen.round);
+  const invalid = () => failure("VM_PMO_REPAIR_INVALID");
+  if (await fileSha256(context.plan_path) !== summary.plan_sha256
+    || await fileSha256(context.qa_path) !== summary.qa_sha256) throw invalid();
+  const rendered = await validateRestored();
+  if (rendered?.status !== "rendered" || rendered.planSha256 !== summary.plan_sha256
+    || rendered.artifact?.sha256 !== summary.output_sha256) throw invalid();
+  return { round: chosen.round, planSha256: summary.plan_sha256, qaSha256: summary.qa_sha256,
+    renderResult: { status: "rendered", planSha256: rendered.planSha256, artifact: structuredClone(rendered.artifact) } };
 }
