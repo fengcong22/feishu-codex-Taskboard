@@ -140,3 +140,27 @@ test("malformed input, an empty round and an occupied partial archive are refuse
   assert.deepEqual(await listVmPmoRepairRounds(context), [], "a directory without round.json is not a round");
   void readdir;
 });
+
+test("the reverse ASR of the MP4 leaves with its round even when the MP4 is not named output", async t => {
+  const { context: base, at } = await attempt(t);
+  // Real runs name the MP4 after the lesson; output.words.json does not share that stem.
+  const context = { ...base, output_path: at("lesson-draft.mp4") };
+  const words = JSON.stringify({ schema_version: 1, source_sha256: sha("mp4-1"), words: [] });
+  await writeFile(at("edit-intent.json"), "{}");
+  await writeFile(at("plan.json"), "{}");
+  await writeFile(at("result.json"), "{}");
+  await writeFile(at("lesson-draft.mp4"), "mp4-1");
+  await writeFile(at("output.words.json"), words);
+  await writeFile(at("qa-result.json"), "{}");
+  await writeFile(at("qa.json"), JSON.stringify(QA_ONE));
+  const summary = await archiveVmPmoRepairRound(context, { round: 1, planSha256: PLAN });
+  const target = repairRoundDir(context, 1);
+  assert.equal(await exists(at("output.words.json")), false, "the next round's QA must transcribe its own MP4");
+  assert.equal(await readFile(path.join(target, "output.words.json"), "utf8"), words);
+  assert.ok(summary.files.some((entry) => entry.name === "output.words.json"));
+  assert.equal(summary.output_sha256, sha("mp4-1"));
+  // Delivering this round brings its words back beside its MP4.
+  await restoreVmPmoRepairRound(context, 1);
+  assert.equal(await readFile(at("output.words.json"), "utf8"), words);
+  assert.equal(await readFile(at("lesson-draft.mp4"), "utf8"), "mp4-1");
+});
