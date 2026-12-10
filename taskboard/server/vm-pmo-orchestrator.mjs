@@ -344,7 +344,9 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
   }
   function list() { return db.prepare("SELECT * FROM vm_pmo_runs ORDER BY created_at, run_id").all().map(fromRow); }
   function assertCurrent(run) {
-    const current = frozenIdentity(database, run.taskId, Boolean(run.runnerStartedAt));
+    // A requeued repair round has already rendered once (the task went in_progress), even though the
+    // requeue cleared runnerStartedAt, so its identity is checked as a started run.
+    const current = frozenIdentity(database, run.taskId, Boolean(run.runnerStartedAt || run.repairPending));
     // Pre-review initial runs froze the same identity without a stageSnapshot.
     // Preserve their evidence and all original checks; new/review runs stay strict.
     if (run.identity.origin?.stageId === "initial" && !Object.hasOwn(run.identity, "stageSnapshot")) {

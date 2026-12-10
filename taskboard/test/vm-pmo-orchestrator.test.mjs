@@ -1517,3 +1517,26 @@ test("one eligible run does not hold up another in the same pass", async (t) => 
   } finally { await hold.release(); }
   await pass;
 });
+
+test("a repair round still starts after the first render moved the task to in_progress", async (t) => {
+  const { x, repairs } = await repairFixture(t, { codes: ["VM_PMO_QA_FAILED"] });
+  // Production: the runtime marks the task in_progress when the render starts, and a requeue
+  // (unlike a stop) leaves it there while runnerStartedAt is cleared.
+  x.dependencies.onRunStarted = async ({ run }) => {
+    x.calls.push(["processing", run.runnerStartedAt]);
+    x.task.status = "in_progress";
+  };
+  await x.restart();
+  const requeued = await x.f.pump("run_vm");
+  assert.deepEqual([requeued.state, requeued.errorCode], ["prepared", null]);
+  assert.equal(requeued.runnerStartedAt, undefined);
+  assert.equal(x.task.status, "in_progress");
+  assert.equal(repairs.length, 1);
+
+  const done = await x.f.pump("run_vm");
+  assert.deepEqual([done.state, done.errorCode], ["delivery_pending", null]);
+  assert.deepEqual(x.f.get("run_vm").repairHistory.map((entry) => [entry.round, entry.stage, entry.errorCode]),
+    [[1, "plan", null], [2, "qa", "VM_PMO_QA_FAILED"]]);
+  assert.equal(x.calls.filter(([kind]) => kind === "plan").length, 2);
+  assert.equal(x.calls.filter(([kind]) => kind === "render").length, 2);
+});
