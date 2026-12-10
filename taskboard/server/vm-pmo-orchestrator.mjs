@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import {validateVmPmoManualRevision} from "./vm-pmo-manual-revision.mjs";
+import { validRepairHistory } from "./vm-pmo-repair.mjs";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/u;
 const HASH = /^[a-f0-9]{64}$/u;
@@ -21,7 +22,9 @@ const PAYLOAD_KEYS = new Set(["binding", "approvalStatus", "acquisition", "prepa
   "runnerStartedAt", "processingNotified", "planSha256", "renderResult", "artifactId", "deliveredFileToken", "completedAt",
   "planAttempt", "retryHistory", "renderRetryHistory", "renderRetryLaunchAt", "renderRetryStartedAt",
   "manualRevision", "downloadFailure", "manualSource", "materialsReadyNotified", "authRequiredSince", "aiRetryHistory",
-  "stepTimeoutRetryHistory", "qaRetryHistory", "qaRetryStartedAt", "qaReviewRetryHistory", "qaReviewStartedAt"]);
+  "stepTimeoutRetryHistory", "qaRetryHistory", "qaRetryStartedAt", "qaReviewRetryHistory", "qaReviewStartedAt",
+  // T1 repair loop: one entry per AI session (planning or repair), see vm-pmo-repair.mjs.
+  "repairHistory"]);
 // QA stops a human may rerun once on the same rendered MP4: a report an older Taskboard could not
 // read, or a check an older package judged wrongly. Render and plan are never repeated.
 // VM_PMO_QA_BLOCKED is only reopened when QA could not transcribe the MP4 (see the runtime's archiveQa).
@@ -248,6 +251,8 @@ export function createVmPmoOrchestrator({ database, bindings, canExecute, acquir
         && checkedResult(payload.renderResult, "render", payload.planSha256).status !== "rendered")
         throw failure("VM_PMO_STATE_INVALID");
       if (payload.manualRevision !== undefined) validateVmPmoManualRevision(payload.manualRevision);
+      if (payload.repairHistory !== undefined && !validRepairHistory(payload.repairHistory))
+        throw failure("VM_PMO_STATE_INVALID");
       if (payload.downloadFailure !== undefined && !downloadFailureValue(payload.downloadFailure)
         || payload.manualSource !== undefined && !manualSourceValue(payload.manualSource)
         || payload.materialsReadyNotified !== undefined && payload.materialsReadyNotified !== true
