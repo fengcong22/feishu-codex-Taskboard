@@ -46,6 +46,9 @@ async function renderedRound(at, { mp4 = "mp4-1", qa = QA_ONE } = {}) {
   await writeFile(at("qa-review-request.json"), "{}");
   await mkdir(at("qa-frames"), { recursive: true });
   await writeFile(path.join(at("qa-frames"), "f1.png"), "png");
+  // Per-seam evidence the package writes beside the QA report; bound to this round's MP4.
+  await mkdir(at("qa-cuts"), { recursive: true });
+  await writeFile(path.join(at("qa-cuts"), "cuts.json"), "{}");
 }
 
 test("a round's outputs leave the attempt; analyze outputs stay; the summary counts what QA left open", async t => {
@@ -55,7 +58,7 @@ test("a round's outputs leave the attempt; analyze outputs stay; the summary cou
   const target = repairRoundDir(context, 1);
   assert.equal(summary.schema, REPAIR_ROUND_SCHEMA);
   for (const name of ["edit-intent.json", "plan.json", "plan-result.json", "result.json", "output.mp4",
-    "output.words.json", "qa-result.json", "qa.json", "qa-review-request.json", "qa-frames"]) {
+    "output.words.json", "qa-result.json", "qa.json", "qa-review-request.json", "qa-frames", "qa-cuts"]) {
     assert.equal(await exists(at(name)), false, `${name} left the attempt`);
     assert.equal(await exists(path.join(target, name)), true, `${name} is archived`);
   }
@@ -104,6 +107,7 @@ test("a chosen round is moved back intact and never replaces a newer file", asyn
   assert.equal(summary.round, 1);
   assert.equal(await readFile(at("output.mp4"), "utf8"), "mp4-1");
   assert.equal(await exists(path.join(at("qa-frames"), "f1.png")), true);
+  assert.equal(await exists(path.join(at("qa-cuts"), "cuts.json")), true);
   assert.equal(await exists(path.join(repairRoundDir(context, 1), "restored.json")), true);
   await assert.rejects(restoreVmPmoRepairRound(context, 1), { code: "VM_PMO_REPAIR_RESTORE_CONFLICT" });
 });

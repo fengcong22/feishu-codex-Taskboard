@@ -73,6 +73,8 @@ async function roundFiles(context) {
   const candidates = [context.intent_path, context.plan_path, context.plan_result_path, context.result_path,
     path.join(context.run_dir, VM_PMO_QA_RESULT), context.qa_path,
     path.join(report.dir, `${report.name}-review-request.json`), path.join(report.dir, `${report.name}-frames`),
+    // Per-seam evidence (auto_cut_slicing cut-evidence) is bound to this round's MP4 and refuses an existing folder.
+    path.join(report.dir, `${report.name}-cuts`),
     context.qa_review_path, path.join(context.run_dir, VM_PMO_QA_REVIEW_RESULT),
     path.join(context.run_dir, VM_PMO_QA_BEFORE_REVIEW)];
   // The MP4 and every file the package bound to it share its stem (output.mp4, output.words.json, ...).
