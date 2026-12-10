@@ -167,7 +167,7 @@ async function planWithIntent(options) {
     await rename(context.intent_path, path.join(sessionDir, "superseded-edit-intent.json"));
   }
   const history = aiHistory ? { parentRunDir: aiHistory.parentRunDir ?? null, imagePaths: aiHistory.imagePaths ?? [],
-    rebased: aiHistory.rebased === true } : null;
+    rebased: aiHistory.rebased === true, repair: aiHistory.repair ?? null } : null;
   const runSession = (directory, resumeThreadId) => aiIntent.run({ context, packageRoot: step.packageRoot,
     pythonPath: step.pythonPath, sessionDir: directory, signal, resumeThreadId, history,
     onSpawn: started ? (evidence) => started(evidence) : null });

@@ -495,6 +495,43 @@ test("a review round resumes the previous AI conversation with the new run direc
     resumeThreadId: "bad id;" }), { code: "VM_PMO_RUN_INPUT_INVALID" });
 });
 
+test("a repair round points the session at the repair packet and seam evidence and refuses a malformed repair", async t => {
+  const { sessionDir, context, root } = await sessionFixture(t);
+  const packetPath = path.join(root, "repair", "repair-packet.json");
+  const manifest = path.join(root, "repair", "seams", "manifest.json");
+  const repair = { round: 2, stage: "qa", errorCode: "VM_PMO_QA_FAILED", packetPath, cutEvidenceManifest: manifest };
+  const first = fakeTurn({ events: [{ type: "thread.started", thread_id: "thread-old" }] });
+  const runner = createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn: first.spawnTurn });
+  const result = await runner.run({ context, packageRoot: "E:/pkg", pythonPath: "C:/py.exe", sessionDir,
+    resumeThreadId: "thread-old", history: { repair } });
+  assert.equal(result.outcome, "completed");
+  assert.match(first.seen.prompt, /修正轮/u);
+  assert.doesNotMatch(first.seen.prompt, /新一轮审核修改/u);
+  assert.ok(first.seen.prompt.includes(packetPath));
+  assert.ok(first.seen.prompt.includes(manifest));
+  assert.ok(first.seen.prompt.includes("VM_PMO_QA_FAILED"));
+  assert.match(first.seen.prompt, /逐个接缝核对/u);
+  assert.match(first.seen.prompt, /误报/u);
+  assert.match(first.seen.prompt, /Taskboard 会重新渲染/u);
+  assert.deepEqual(first.seen.args.slice(first.seen.args.indexOf("resume")), ["resume", "thread-old", "-"]);
+
+  // Without per-seam evidence the packet is still named, but no seam checklist is promised.
+  const secondDir = path.join(root, "session-2");
+  await mkdir(secondDir);
+  const second = fakeTurn({ events: [{ type: "thread.started", thread_id: "thread-old" }] });
+  await createVmPmoAiIntentRunner({ codexExecutable: "codex.exe", model: "gpt-test", spawnTurn: second.spawnTurn })
+    .run({ context, packageRoot: "E:/pkg", pythonPath: "C:/py.exe", sessionDir: secondDir, resumeThreadId: "thread-old",
+      history: { repair: { ...repair, cutEvidenceManifest: null } } });
+  assert.ok(second.seen.prompt.includes(packetPath));
+  assert.doesNotMatch(second.seen.prompt, /逐个接缝核对/u);
+
+  for (const bad of [{ ...repair, round: 1 }, { ...repair, packetPath: "repair-packet.json" },
+    { ...repair, cutEvidenceManifest: "seams/manifest.json" }, { ...repair, errorCode: undefined }]) {
+    await assert.rejects(runner.run({ context, packageRoot: "E:/pkg", pythonPath: "C:/py.exe", sessionDir,
+      resumeThreadId: "thread-old", history: { repair: bad } }), { code: "VM_PMO_RUN_INPUT_INVALID" });
+  }
+});
+
 test("a review round falls back to a fresh session when the old conversation cannot be reopened", async t => {
   const { context, plan, sessions } = await analyzedRun(t);
   const calls = [];
