@@ -17,6 +17,8 @@ import { readVmPmoAiTranscript } from "./vm-pmo-ai-transcript.mjs";
 import { validateVmPmoInput, validateVmPmoInputSnapshot, validateVmPmoPlan, validateVmPmoRender, VM_PMO_QA_RESULT,
   VM_PMO_QA_REVIEW_RESULT } from "./vm-pmo-result-validator.mjs";
 import { archiveVmPmoQa, vmPmoBlockedQaCode } from "./vm-pmo-qa-archive.mjs";
+import { resolveVmPmoRepairBudget } from "./vm-pmo-repair.mjs";
+import { prepareVmPmoRepairRound } from "./vm-pmo-repair-prepare.mjs";
 import { createVmMp4DeliveryService } from "./vm-mp4-delivery.mjs";
 import { createVmStageWriteback, parseVmWritebackIdempotencyKey, VM_AI_NOTES_MAX_LENGTH } from "./vm-stage-writeback.mjs";
 import { createVmWritebackStore } from "./vm-writeback-store.mjs";
@@ -547,12 +549,24 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
       }
       return rounds;
     }
-    /** A review round continues the AI conversation of the round it revises, and can read its files. */
+    // T1 repair loop budget (time and planning sessions per attempt).
+    const repairBudget = resolveVmPmoRepairBudget();
+    /** The repair the next planning session must start from, or null for a first planning. */
+    function repairFor(run) {
+      const pending = run?.repairPending;
+      if (!pending?.packetPath) return null;
+      return {round: pending.round,stage: pending.stage,errorCode: pending.errorCode,packetPath: pending.packetPath,
+        previousIntentPath: pending.previousIntentPath ?? null,cutEvidenceManifest: pending.cutEvidenceManifest ?? null};
+    }
+    /** A review round continues the AI conversation of the round it revises, and can read its files.
+     * A repair round also gets its repair packet, whether or not it is a review round. */
     async function aiHistoryFor(run) {
+      const repair = repairFor(run);
+      const alone = repair ? {parentRunDir: null,resumeThreadId: null,imagePaths: [],rebased: false,repair} : null;
       const parent = run?.identity?.origin?.stageId === "review" ? run.identity.stageSnapshot?.reviewParent : null;
-      if (!parent?.runId) return null;
+      if (!parent?.runId) return alone;
       const parentRun = orchestrator.get(parent.runId);
-      if (!parentRun?.prepared?.contextPath) return null;
+      if (!parentRun?.prepared?.contextPath) return alone;
       const parentRunDir = path.dirname(parentRun.prepared.contextPath);
       const sessions = path.join(path.dirname(parentRunDir), "ai-sessions");
       let latest = null;
@@ -565,7 +579,7 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
         } catch {}
       }
       return {parentRunDir, resumeThreadId: latest?.thread_id ?? null, imagePaths: await reviewImagesFor(run),
-        rebased: Boolean(run.identity.stageSnapshot?.reviewSource)};
+        rebased: Boolean(run.identity.stageSnapshot?.reviewSource), repair};
     }
     /** Downloads the frozen review screenshots once per run, beside (not inside) the AI-writable attempt
      * directory, and re-verifies their recorded SHA-256 on every later use. */
@@ -1017,6 +1031,17 @@ export function createVmPmoRuntime({database,getPackage,getActiveSubject,getSubj
           && await vmPmoBlockedQaCode(bound.context,run.planSha256) !== QA_ASR_UNAVAILABLE)
           throw fail("VM_PMO_RETRY_NOT_ALLOWED");
         await archiveVmPmoQa(bound.context);
+      },
+      // T1 repair loop: the failed round is moved beside the attempt and the packet the next planning
+      // session reads first is written into that archived round. Only an AI-intent run is repaired.
+      repairBudget,
+      prepareRepair: async ({run,round,stage,errorCode}) => {
+        if (aiIntent === null) return null;
+        const options = {...run.prepared.runnerOptions,runId:run.runId,taskId:run.taskId,
+          planAttempt:run.planAttempt ?? 1,inputSha256:run.prepared.inputSha256};
+        const bound = await boundFor(options,{runId:run.runId,taskId:run.taskId,
+          planAttempt:options.planAttempt,inputSha256:options.inputSha256});
+        return prepareVmPmoRepairRound({context: bound.context,run,round,stage,errorCode,budget: repairBudget});
       },
       registerArtifact: async ({run,prepared,result}) => {
         trustedRun(run.runId);
