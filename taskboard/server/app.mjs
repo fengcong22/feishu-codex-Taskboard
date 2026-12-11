@@ -4137,8 +4137,18 @@ export function createTaskboardServer(options = {}) {
       if (!binding || binding.bindingId !== upload.courseBindingId) {
         throw new ApiError(409, "ARTIFACT_DELIVERY_BINDING_INVALID", "The ZIP publication has no matching course binding");
       }
+      // A rebind changes binding.displayPath, so the course-path writeback for the
+      // new location needs its own key. Bindings that were never rebound keep the
+      // original key so their existing succeeded writebacks still match.
+      const rebinds = typeof deliveryStore.listCourseBindingRebinds === "function"
+        ? deliveryStore.listCourseBindingRebinds(binding.bindingId)
+        : [];
+      const latestRebind = rebinds.length > 0 ? rebinds[rebinds.length - 1] : null;
+      const coursePathIdempotencyKey = latestRebind
+        ? `course-path:${binding.bindingId}:rebind:${latestRebind.id}`
+        : `course-path:${binding.bindingId}`;
       intents.push(deliveryStore.enqueueWritebackIntent({
-        idempotencyKey: `course-path:${binding.bindingId}`,
+        idempotencyKey: coursePathIdempotencyKey,
         taskId: task.id,
         runId: run.runId,
         courseBindingId: binding.bindingId,

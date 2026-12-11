@@ -694,6 +694,28 @@ function Wait-FeishuReady(
   throw "Feishu listener did not become SDK-managed within 30 seconds (state: $lastState). Check .runtime\logs\bridge.stderr.log."
 }
 
+# True only when both services are the exact processes recorded in the runtime
+# markers, both health endpoints answer, and the Bridge runs in the requested mode.
+# Any doubt returns $false so the normal (safe) start path runs instead.
+function Test-RunningStackHealthy([string]$TaskboardScript, [string]$BridgeScript, [string]$RequestedMode) {
+  try {
+    $tbPid = Read-PersistedProcessId $taskboardPidFile
+    $tbIdentity = Read-PersistedProcessIdentity $taskboardIdentityFile
+    $brPid = Read-PersistedProcessId $bridgePidFile
+    $brIdentity = Read-PersistedProcessIdentity $bridgeIdentityFile
+    if ($null -eq $tbPid -or $null -eq $brPid -or -not $tbIdentity -or -not $brIdentity) { return $false }
+    if ([int]$tbIdentity.Pid -ne [int]$tbPid -or [int]$brIdentity.Pid -ne [int]$brPid) { return $false }
+    if (-not (Test-Path -LiteralPath $bridgeModeFile -PathType Leaf)) { return $false }
+    if ((Get-Content -LiteralPath $bridgeModeFile -Raw).Trim() -ne $RequestedMode) { return $false }
+    if (-not (Test-Ready 'http://127.0.0.1:47823/api/meta' $tbPid 47823 $TaskboardScript $node $tbIdentity)) { return $false }
+    if (-not (Test-Ready 'http://127.0.0.1:47824/health' $brPid 47824 $BridgeScript $node $brIdentity)) { return $false }
+    if ((Get-FeishuListenerState) -ne (Get-ExpectedListenerState $RequestedMode)) { return $false }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
 $startupMutex = New-Object System.Threading.Mutex($false, 'Local\CodexFeishuTaskboardLifecycle')
 $startupMutexAcquired = $false
 try {
@@ -708,6 +730,17 @@ try {
   $bridgeScript = Join-Path $root 'src\index.mjs'
   $bridgeMode = if ($EnableFeishu) { 'enabled' } else { 'disabled' }
 
+  # Clicking the start button while the stack is already healthy must not trigger
+  # the ephemeral-secret paired restart (stop both, start both). Reuse the verified
+  # running pair and exit successfully instead.
+  if (Test-RunningStackHealthy $taskboardScript $bridgeScript $bridgeMode) {
+    Write-Host "Taskboard is already running: http://127.0.0.1:47823 (PID $(Read-PersistedProcessId $taskboardPidFile))"
+    Write-Host "Feishu Bridge is already running: http://127.0.0.1:47824 (PID $(Read-PersistedProcessId $bridgePidFile))"
+    Write-Host 'Nothing was restarted. To load new code, click Stop first, then Start.'
+    try { Start-Process 'http://127.0.0.1:47823' } catch {}
+    return
+  }
+
   Build-TaskboardWeb $taskboardRoot
   $taskboardWebEntry = Join-Path $taskboardRoot 'dist\web\index.html'
   if (-not (Test-Path -LiteralPath $taskboardWebEntry -PathType Leaf)) {
@@ -718,6 +751,11 @@ try {
   if ($useEphemeralBridgeSecret) {
     Stop-ExistingLocalNodeForEphemeralSecret 'Taskboard' $taskboardPidFile $taskboardIdentityFile $taskboardScript $null 47823
     Stop-ExistingLocalNodeForEphemeralSecret 'Feishu Bridge' $bridgePidFile $bridgeIdentityFile $bridgeScript $bridgeModeFile 47824
+    # The old processes are gone, but Windows can keep the listening sockets for a
+    # moment. Starting before they are released caused EADDRINUSE and a 15 s
+    # "Taskboard is not ready" failure; wait and name any remaining owner instead.
+    Assert-PortReleased 'Taskboard' 47823 10
+    Assert-PortReleased 'Feishu Bridge' 47824 10
   }
   $taskboardBridgeSecret = New-BridgeSecret
 

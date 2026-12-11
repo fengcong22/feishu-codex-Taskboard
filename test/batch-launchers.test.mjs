@@ -31,7 +31,7 @@ for (const launcher of launchers) {
       ].join("\r\n"), "utf8");
 
       for (const exitCode of [0, 37]) {
-        const result = spawnSync("cmd.exe", ["/d", "/c", "launch.bat"], {
+        const result = spawnSync("cmd.exe", ["/d", "/c", ".\\launch.bat"], {
           cwd: project,
           env: {
             ...process.env,

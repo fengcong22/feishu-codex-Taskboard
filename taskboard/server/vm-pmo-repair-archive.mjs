@@ -28,6 +28,8 @@ const HASH = /^[a-f0-9]{64}$/u;
 function failure(code) { const error = new Error(code); error.code = code; return error; }
 function object(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
 const INVALID = "VM_PMO_REPAIR_ARCHIVE_INVALID";
+// The package's reverse ASR of the rendered MP4 (auto_cut_slicing vm_pmo qa --reverse-asr).
+const OUTPUT_WORDS = "output.words.json";
 
 async function present(file) {
   try { await lstat(file); return true; } catch (error) {
@@ -76,8 +78,12 @@ async function roundFiles(context) {
     // Per-seam evidence (auto_cut_slicing cut-evidence) is bound to this round's MP4 and refuses an existing folder.
     path.join(report.dir, `${report.name}-cuts`),
     context.qa_review_path, path.join(context.run_dir, VM_PMO_QA_REVIEW_RESULT),
-    path.join(context.run_dir, VM_PMO_QA_BEFORE_REVIEW)];
-  // The MP4 and every file the package bound to it share its stem (output.mp4, output.words.json, ...).
+    path.join(context.run_dir, VM_PMO_QA_BEFORE_REVIEW),
+    // The package writes the reverse ASR of this round's MP4 under a fixed name, not the MP4's stem, and
+    // skips transcribing while it exists: left behind, the next round's QA would check its MP4 against
+    // this round's words and fail on the source_sha256 mismatch.
+    path.join(context.run_dir, OUTPUT_WORDS)];
+  // Other files the package bound to the MP4 share its stem (<stem>.mp4, <stem>.*).
   let names = [];
   try { names = await readdir(output.dir); } catch (error) { if (error?.code !== "ENOENT") throw failure(INVALID); }
   for (const name of names) if (name === output.base || name.startsWith(`${output.name}.`))
