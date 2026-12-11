@@ -309,17 +309,29 @@ try {
         $refusedTargets += $target.Name
         continue
       }
-      # The process is gone, but Windows may still hold the listening socket briefly.
-      # Only report success once the port is really free, so an immediate Start
-      # does not hit EADDRINUSE and fail with "not ready".
+      # The process is gone, but Windows may still hold its listening socket briefly.
+      # Wait until the stopped PID has released the port, so an immediate Start does
+      # not hit EADDRINUSE and fail with "not ready". A different listener was not
+      # ours to stop: it is reported as a warning, not treated as a failed stop
+      # (Start's own port check still refuses to start while it holds the port).
       try {
-        Assert-PortReleased $target.Name ([int]$target.Port) 10
+        $portState = Wait-ProcessPortReleased ([int]$target.Port) ([int]$processId) 10
       } catch {
-        Write-Warning "Stopped $($target.Name) (PID $processId), but $($_.Exception.Message)"
+        Write-Warning "Stopped $($target.Name) (PID $processId), but could not check port $($target.Port). $($_.Exception.Message)"
         $refusedTargets += $target.Name
         continue
       }
-      Write-Host "Stopped $($target.Name) (PID $processId); port $($target.Port) is free."
+      if (-not $portState.Released) {
+        Write-Warning "Stopped $($target.Name) (PID $processId), but that PID still holds port $($target.Port) after 10s. Run Stop again, then Start."
+        $refusedTargets += $target.Name
+        continue
+      }
+      $otherOwners = @($portState.OtherOwners)
+      if ($otherOwners.Count -gt 0) {
+        Write-Warning "Stopped $($target.Name) (PID $processId), but port $($target.Port) is in use by another process (PID $($otherOwners -join ', ')). Start will fail until it is closed."
+      } else {
+        Write-Host "Stopped $($target.Name) (PID $processId); port $($target.Port) is free."
+      }
     } catch {
       Write-Warning "Skipped $($target.Name) after an unexpected stop error; leaving its process and markers unchanged. $($_.Exception.Message)"
       $refusedTargets += $target.Name

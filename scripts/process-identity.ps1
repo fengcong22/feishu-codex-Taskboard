@@ -451,6 +451,22 @@ function Assert-PortReleased([string]$Name, [int]$Port, [int]$TimeoutSeconds = 1
   throw "$Name port $Port is still in use by $($details -join ', ') after ${TimeoutSeconds}s. Close that process (or run Stop again), then Start."
 }
 
+# Waits until $ProcessId no longer listens on $Port (a stopped process's socket can
+# linger briefly on Windows). Other listeners are not waited for: Stop did not own
+# them, so they are returned for a warning instead of failing the stop.
+# Returns @{ Released = bool; OtherOwners = int[] }. Throws when netstat fails.
+function Wait-ProcessPortReleased([int]$Port, [int]$ProcessId, [int]$TimeoutSeconds = 10) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  do {
+    $owners = @(Get-ListeningPortOwnerIds $Port)
+    if ($owners -notcontains $ProcessId) {
+      return [pscustomobject]@{ Released = $true; OtherOwners = @($owners) }
+    }
+    Start-Sleep -Milliseconds 250
+  } while ((Get-Date) -lt $deadline)
+  return [pscustomobject]@{ Released = $false; OtherOwners = @($owners | Where-Object { $_ -ne $ProcessId }) }
+}
+
 function Test-ExpectedNodeProcess(
   [int]$ExpectedPid,
   [string]$ExpectedScript,
