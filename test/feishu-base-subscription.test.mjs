@@ -290,3 +290,41 @@ test("a request queued behind one that hits the rate limit fails fast instead of
   assert.deepEqual(requested, ["bas_a"]);
   assert.equal(warnings.length, 1);
 });
+
+test("subscribe and unsubscribe are still sent, paced, during a rate-limit cooldown; only the verification read fails fast", async () => {
+  const time = fakeTime();
+  const data = fixture();
+  const reads = [];
+  const mutations = [];
+  data.client.drive.v1.file.getSubscribe = async (request) => {
+    reads.push([request.path.file_token, time.clock]);
+    throw rateLimitError();
+  };
+  data.client.drive.v1.file.subscribe = async (request) => {
+    mutations.push(["subscribe", request.path.file_token, time.clock]);
+    return { code: 0, data: {} };
+  };
+  data.client.drive.v1.file.deleteSubscribe = async (request) => {
+    mutations.push(["unsubscribe", request.path.file_token, time.clock]);
+    return { code: 0, data: {} };
+  };
+  const subscriptions = createThrottledClient({
+    client: data.client, now: time.now, sleep: time.sleep, minRequestIntervalMs: 6_000, rateLimitCooldownMs: 60_000,
+  });
+  const rateLimited = { code: "FEISHU_SUBSCRIPTION_RATE_LIMITED", status: 429 };
+
+  // t=0: a read hits the limit and starts a 60s cooldown.
+  await assert.rejects(subscriptions.get("bas_a"), rateLimited);
+
+  const results = await Promise.allSettled([subscriptions.subscribe("bas_b"), subscriptions.unsubscribe("bas_c")]);
+  // Mutations change remote state, so the cooldown does not block them; they still take turns at the shared gate.
+  assert.deepEqual(mutations, [["subscribe", "bas_b", 6_000], ["unsubscribe", "bas_c", 12_000]]);
+  assert.deepEqual(time.sleeps, [6_000, 6_000]);
+  // The follow-up verification reads are still inside the cooldown and fail fast without reaching Feishu.
+  assert.deepEqual(reads, [["bas_a", 0]]);
+  for (const result of results) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason.code, rateLimited.code);
+    assert.equal(result.reason.status, rateLimited.status);
+  }
+});
