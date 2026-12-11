@@ -332,3 +332,76 @@ test("reconciles a persisted ZIP publication into its stage and first-course wri
     await f.close();
   }
 });
+
+test("a rebound course binding gets a new course-path writeback instead of an idempotency conflict", async () => {
+  const f = await fixture();
+  const errors = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => {
+    errors.push(args.map(String).join(" "));
+    originalConsoleError(...args);
+  };
+  try {
+    const { binding, run } = await persistPublishedDelivery(f);
+    const db = f.app.database.database;
+    const oldKey = `course-path:${binding.bindingId}`;
+
+    // The course path was already written back once for the original location.
+    f.store.enqueueWritebackIntent({
+      idempotencyKey: oldKey,
+      taskId: run.taskId,
+      runId: run.runId,
+      courseBindingId: binding.bindingId,
+      operation: { type: "text", fieldId: "fld_course_path", value: "delivery-root\\Course 001" },
+    });
+    db.prepare("UPDATE feishu_writeback_outbox SET state = 'succeeded' WHERE idempotency_key = ?").run(oldKey);
+    const oldRowBefore = { ...db.prepare(`
+      SELECT state, payload_json FROM feishu_writeback_outbox WHERE idempotency_key = ?
+    `).get(oldKey) };
+
+    // The binding is then moved to a new root, recording the old location as a rebind.
+    const previous = db.prepare("SELECT * FROM feishu_course_bindings WHERE id = ?").get(binding.bindingId);
+    const newRoot = path.join(f.directory, "new-root");
+    const newCoursePath = path.join(newRoot, "Course 001");
+    const timestamp = new Date().toISOString();
+    const rebindId = "rebind-delivery-001";
+    db.prepare(`
+      INSERT INTO feishu_course_binding_rebinds (
+        id, course_binding_id, previous_actual_root, previous_course_path,
+        previous_display_path, previous_canonical_location_key, previous_path_kind,
+        actual_root, course_path, subject_version, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    `).run(
+      rebindId, binding.bindingId, previous.actual_root, previous.course_path,
+      previous.display_path, previous.canonical_location_key, previous.path_kind,
+      newRoot, newCoursePath, timestamp,
+    );
+    db.prepare(`
+      UPDATE feishu_course_bindings
+      SET actual_root = ?, course_path = ?, display_path = ?, canonical_location_key = ?, updated_at = ?
+      WHERE id = ?
+    `).run(newRoot, newCoursePath, "new-root\\Course 001", newCoursePath, timestamp, binding.bindingId);
+
+    await f.app.listen({ host: "127.0.0.1", port: 0 });
+    const newKey = `course-path:${binding.bindingId}:rebind:${rebindId}`;
+    const newRow = await waitFor(() => {
+      const row = db.prepare(`
+        SELECT state, payload_json FROM feishu_writeback_outbox WHERE idempotency_key = ?
+      `).get(newKey);
+      return row?.state === "succeeded" ? { ...row } : null;
+    });
+
+    assert.deepEqual(JSON.parse(newRow.payload_json), {
+      type: "text",
+      fieldId: "fld_course_path",
+      value: "new-root\\Course 001",
+    });
+    assert.deepEqual({ ...db.prepare(`
+      SELECT state, payload_json FROM feishu_writeback_outbox WHERE idempotency_key = ?
+    `).get(oldKey) }, oldRowBefore);
+    assert.equal(errors.some((line) => line.includes("WRITEBACK_IDEMPOTENCY_CONFLICT")), false);
+  } finally {
+    console.error = originalConsoleError;
+    await f.close();
+  }
+});

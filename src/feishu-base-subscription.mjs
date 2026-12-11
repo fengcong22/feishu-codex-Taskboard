@@ -4,6 +4,14 @@ const BASE_TOKEN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/u;
 export const DEFAULT_SUBSCRIPTION_CACHE_TTL_MS = 10 * 60_000;
 /** After Feishu reports a rate limit, reads fail fast for this long instead of extending the limit window. */
 export const DEFAULT_SUBSCRIPTION_RATE_LIMIT_COOLDOWN_MS = 60_000;
+/** Consecutive rate limits double the cooldown up to this cap; any successful request resets it. */
+export const DEFAULT_SUBSCRIPTION_MAX_RATE_LIMIT_COOLDOWN_MS = 10 * 60_000;
+/**
+ * Every Feishu subscription request, for any Base, starts at least this long after the previous one.
+ * Without this, all uncached Bases fire together when a cooldown ends, exhaust the ~10/min quota at
+ * once and immediately trigger the next cooldown.
+ */
+export const DEFAULT_SUBSCRIPTION_MIN_REQUEST_INTERVAL_MS = 6_000;
 
 // Feishu Open Platform "request trigger frequency limit" codes.
 const FEISHU_RATE_LIMIT_CODES = new Set([99991400]);
@@ -14,6 +22,10 @@ function failure(message, code, status = 502) {
   error.code = code;
   error.status = status;
   return error;
+}
+
+function rateLimitedFailure() {
+  return failure("Feishu subscription request was rate limited", RATE_LIMITED, 429);
 }
 
 function baseToken(value) {
@@ -49,20 +61,64 @@ function isRateLimited({ httpStatus, feishuCode }) {
   return httpStatus === 429 || (feishuCode !== null && FEISHU_RATE_LIMIT_CODES.has(feishuCode));
 }
 
+function defaultSleep(ms) {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
+function nonNegative(value, fallback) {
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
 /** Access one Base's record-change event subscription through the official SDK. */
 export function createFeishuBaseSubscriptionClient({
   client,
   logger = null,
   now = Date.now,
+  sleep = defaultSleep,
   cacheTtlMs = DEFAULT_SUBSCRIPTION_CACHE_TTL_MS,
   rateLimitCooldownMs = DEFAULT_SUBSCRIPTION_RATE_LIMIT_COOLDOWN_MS,
+  maxRateLimitCooldownMs = DEFAULT_SUBSCRIPTION_MAX_RATE_LIMIT_COOLDOWN_MS,
+  minRequestIntervalMs = DEFAULT_SUBSCRIPTION_MIN_REQUEST_INTERVAL_MS,
 } = {}) {
   const getSubscribe = operation(client, "getSubscribe");
   const subscribe = operation(client, "subscribe");
   const deleteSubscribe = operation(client, "deleteSubscribe");
   const cache = new Map();
   const inflight = new Map();
+
+  const baseCooldownMs = nonNegative(rateLimitCooldownMs, DEFAULT_SUBSCRIPTION_RATE_LIMIT_COOLDOWN_MS);
+  const cooldownCapMs = Math.max(
+    baseCooldownMs,
+    nonNegative(maxRateLimitCooldownMs, DEFAULT_SUBSCRIPTION_MAX_RATE_LIMIT_COOLDOWN_MS),
+  );
+  const requestIntervalMs = nonNegative(minRequestIntervalMs, DEFAULT_SUBSCRIPTION_MIN_REQUEST_INTERVAL_MS);
+
   let rateLimitedUntil = 0;
+  let consecutiveRateLimits = 0;
+
+  function inCooldown() {
+    return now() < rateLimitedUntil;
+  }
+
+  function noteRateLimited() {
+    const cooldown = Math.min(cooldownCapMs, baseCooldownMs * (2 ** consecutiveRateLimits));
+    consecutiveRateLimits += 1;
+    rateLimitedUntil = now() + cooldown;
+  }
+
+  // One start-time gate shared by every Base. It only spaces out when requests
+  // are sent; it never waits for an earlier request to finish.
+  let nextRequestAt = 0;
+  let gate = Promise.resolve();
+  function acquireRequestSlot() {
+    const slot = gate.then(async () => {
+      const wait = nextRequestAt - now();
+      if (wait > 0) await sleep(wait);
+      nextRequestAt = now() + requestIntervalMs;
+    });
+    gate = slot.catch(() => {});
+    return slot;
+  }
 
   function report(code, details) {
     if (typeof logger?.warn !== "function") return;
@@ -75,17 +131,20 @@ export function createFeishuBaseSubscriptionClient({
   function remoteFailure(details, code, cause) {
     const rateLimited = isRateLimited(details);
     const safeCode = rateLimited ? RATE_LIMITED : code;
-    if (rateLimited) rateLimitedUntil = now() + rateLimitCooldownMs;
+    if (rateLimited) noteRateLimited();
     report(safeCode, details);
     const error = rateLimited
-      ? failure("Feishu subscription request was rate limited", RATE_LIMITED, 429)
+      ? rateLimitedFailure()
       : failure("Feishu subscription request failed", code);
     Object.defineProperty(error, "feishuCode", { value: details.feishuCode, enumerable: false });
     if (cause !== undefined) Object.defineProperty(error, "cause", { value: cause, enumerable: false });
     return error;
   }
 
-  async function call(method, request, code) {
+  async function call(method, request, code, { respectCooldown = false } = {}) {
+    await acquireRequestSlot();
+    // A request that queued behind one which hit the limit must not be sent.
+    if (respectCooldown && inCooldown()) throw rateLimitedFailure();
     let response;
     try {
       response = await method(request);
@@ -95,6 +154,7 @@ export function createFeishuBaseSubscriptionClient({
     if (!response || response.code !== 0) {
       throw remoteFailure(remoteDetails(response), code);
     }
+    consecutiveRateLimits = 0;
     return response;
   }
 
@@ -106,10 +166,13 @@ export function createFeishuBaseSubscriptionClient({
   }
 
   async function fetchSubscription(token) {
-    if (now() < rateLimitedUntil) {
-      throw failure("Feishu subscription request was rate limited", RATE_LIMITED, 429);
-    }
-    const response = await call(getSubscribe, requestFor(token), "FEISHU_SUBSCRIPTION_READ_FAILED");
+    if (inCooldown()) throw rateLimitedFailure();
+    const response = await call(
+      getSubscribe,
+      requestFor(token),
+      "FEISHU_SUBSCRIPTION_READ_FAILED",
+      { respectCooldown: true },
+    );
     if (typeof response.data?.is_subscribe !== "boolean") {
       throw failure("Feishu subscription response is invalid", "FEISHU_SUBSCRIPTION_INVALID_RESPONSE");
     }
