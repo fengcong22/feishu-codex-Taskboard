@@ -166,6 +166,26 @@ function subjectTable(subject, stage = null) {
   };
 }
 
+/**
+ * One side of a status edge. A side is known when the field was carried with a single option,
+ * or when the field was carried but held no option at all (cleared / never set). A field that
+ * was not carried, or whose option set is unreadable, stays unknown so decisions fail closed.
+ */
+function statusEdgeSide(event, side) {
+  const present = Boolean(event?.[`${side}Present`]);
+  const hasOptionKey = Object.hasOwn(event ?? {}, `${side}OptionId`);
+  const optionId = event?.[`${side}OptionId`];
+  if (present && hasOptionKey && typeof optionId === "string" && optionId !== "") {
+    return { known: true, optionId };
+  }
+  const optionIds = event?.[`${side}OptionIds`];
+  if (present && hasOptionKey && (optionId === null || optionId === undefined || optionId === "")
+    && Array.isArray(optionIds) && optionIds.length === 0) {
+    return { known: true, optionId: null };
+  }
+  return { known: false, optionId: null };
+}
+
 function finalDirectoryDecision(subject, event) {
   const trigger = subject?.delivery?.version === 1
     ? subject.delivery.finalDirectoryTrigger
@@ -176,9 +196,9 @@ function finalDirectoryDecision(subject, event) {
     || event?.fieldId !== trigger.fieldId) {
     return null;
   }
-  if (!event.beforePresent || !event.afterPresent
-    || !Object.hasOwn(event, "beforeOptionId") || !Object.hasOwn(event, "afterOptionId")
-    || !event.beforeOptionId || !event.afterOptionId) {
+  const before = statusEdgeSide(event, "before");
+  const after = statusEdgeSide(event, "after");
+  if (!before.known || !after.known) {
     return {
       kind: "blocked",
       reason: "missing_final_directory_edge",
@@ -188,7 +208,7 @@ function finalDirectoryDecision(subject, event) {
       event,
     };
   }
-  if (event.beforeOptionId === event.afterOptionId) {
+  if (before.optionId === after.optionId) {
     return {
       kind: "ignored",
       reason: "already_at_final_directory_trigger",
@@ -197,7 +217,7 @@ function finalDirectoryDecision(subject, event) {
       event,
     };
   }
-  if (event.afterOptionId === trigger.optionId) {
+  if (after.optionId === trigger.optionId) {
     return {
       kind: "directory_operation",
       operationKind: "ensure_final_directory",
@@ -209,7 +229,7 @@ function finalDirectoryDecision(subject, event) {
       configVersion: subject.configVersion,
     };
   }
-  if (event.beforeOptionId === trigger.optionId) {
+  if (before.optionId === trigger.optionId) {
     return {
       kind: "ignored",
       reason: "left_final_directory_trigger",
@@ -290,9 +310,9 @@ function modernDecision(subject, event, externalPackages = null) {
     event = { ...event, beforePresent: true, afterPresent: true,
       beforeOptionId: multiEdge.beforeOptionId, afterOptionId: multiEdge.afterOptionId };
   }
-  if (!event.beforePresent || !event.afterPresent
-    || !Object.hasOwn(event, "beforeOptionId") || !Object.hasOwn(event, "afterOptionId")
-    || !event.beforeOptionId || !event.afterOptionId) {
+  const beforeSide = statusEdgeSide(event, "before");
+  const afterSide = statusEdgeSide(event, "after");
+  if (!beforeSide.known || !afterSide.known) {
     return {
       kind: "blocked",
       reason: "missing_status_edge",
@@ -313,19 +333,22 @@ function modernDecision(subject, event, externalPackages = null) {
   ));
   // A stage may match via its primary trigger OR via the initial stage's reviseTrigger.
   // We track which option matched so run-inputs can record initial_trigger.
+  // An empty side (field carried, no option) never matches a stage trigger.
+  const beforeOptionId = beforeSide.optionId ?? NO_TRIGGER_OPTION;
+  const afterOptionId = afterSide.optionId ?? NO_TRIGGER_OPTION;
   function stageMatchesAfter(stage) {
-    if (stage.trigger?.optionId === event.afterOptionId) return stage.trigger?.optionId;
-    if (stage.reviseTrigger !== undefined && stage.reviseTrigger?.optionId === event.afterOptionId) return stage.reviseTrigger?.optionId;
+    if (stage.trigger?.optionId === afterOptionId) return stage.trigger?.optionId;
+    if (stage.reviseTrigger !== undefined && stage.reviseTrigger?.optionId === afterOptionId) return stage.reviseTrigger?.optionId;
     return null;
   }
   function stageMatchesBefore(stage) {
-    if (stage.trigger?.optionId === event.beforeOptionId) return true;
-    if (stage.reviseTrigger !== undefined && stage.reviseTrigger?.optionId === event.beforeOptionId) return true;
+    if (stage.trigger?.optionId === beforeOptionId) return true;
+    if (stage.reviseTrigger !== undefined && stage.reviseTrigger?.optionId === beforeOptionId) return true;
     return false;
   }
   const previous = entries.find(([, stage]) => stageMatchesBefore(stage));
   const targetAny = entries.find(([, stage]) => stageMatchesAfter(stage) !== null);
-  if (event.beforeOptionId === event.afterOptionId) {
+  if (beforeOptionId === afterOptionId) {
     return { kind: "ignored", reason: "already_at_trigger", subject, table: subjectTable(subject) };
   }
   const target = entries.find(([, stage]) => stage.enabled === true && stageMatchesAfter(stage) !== null);
@@ -356,6 +379,19 @@ function modernDecision(subject, event, externalPackages = null) {
       };
     }
     return { kind: "ignored", reason: "new_value_not_trigger", subject, table: subjectTable(subject), event };
+  }
+  // Like the VM decision: an empty previous value may only enter the initial stage.
+  // Entering a review stage still needs a proven previous option.
+  if (beforeSide.optionId === null && target[0] !== "initial") {
+    return {
+      kind: "blocked",
+      reason: "missing_status_edge",
+      reasonCode: "MISSING_STATUS_EDGE",
+      subject,
+      table: subjectTable(subject, target[1]),
+      stageId: target[0],
+      event,
+    };
   }
   const packageAlias = subject.packageRoute?.packageAlias ?? subject.defaultPackageAlias ?? null;
   const packageMap = externalPackages ?? subject.packages ?? subject.packageCatalog ?? null;
