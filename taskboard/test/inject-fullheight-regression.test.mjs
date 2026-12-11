@@ -38,6 +38,14 @@ async function chromeExecutable() {
     "/usr/bin/google-chrome-stable",
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
+    ...["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].flatMap((name) =>
+      process.env[name]
+        ? [
+            path.join(process.env[name], "Google", "Chrome", "Application", "chrome.exe"),
+            path.join(process.env[name], "Chromium", "Application", "chrome.exe"),
+          ]
+        : [],
+    ),
   ].filter(Boolean);
   for (const candidate of candidates) {
     try {
