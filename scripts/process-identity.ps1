@@ -406,6 +406,51 @@ function Test-ListeningPortOwner([int]$Port, [int]$ProcessId) {
   }
 }
 
+# Every PID currently LISTENING on $Port (any local address, IPv4 and IPv6).
+# Throws when netstat itself fails, so callers never mistake a failed query for a free port.
+function Get-ListeningPortOwnerIds([int]$Port) {
+  $owners = New-Object System.Collections.Generic.List[int]
+  foreach ($protocol in @('tcp', 'tcpv6')) {
+    $lines = @(netstat.exe -ano -p $protocol 2>$null)
+    if ($LASTEXITCODE -ne 0) { throw "netstat failed while checking port $Port (exit code $LASTEXITCODE)." }
+    foreach ($line in $lines) {
+      $parts = @(([string]$line -split '\s+') | Where-Object { $_ -ne '' })
+      if ($parts.Count -lt 5 -or $parts[0] -ne 'TCP' -or $parts[3] -ne 'LISTENING') { continue }
+      if ($parts[1] -notmatch ':(\d+)$' -or [int]$Matches[1] -ne $Port) { continue }
+      $ownerId = 0
+      if ([int]::TryParse($parts[4], [ref]$ownerId) -and -not $owners.Contains($ownerId)) {
+        $owners.Add($ownerId)
+      }
+    }
+  }
+  # Emit PIDs individually; callers collect them with @(...). A leading comma here
+  # would nest the array so an empty result would look like one owner.
+  return $owners.ToArray()
+}
+
+# Polls every 250 ms until nothing listens on $Port or the timeout expires.
+# Returns the PIDs still listening (empty when the port is free).
+function Wait-PortReleased([int]$Port, [int]$TimeoutSeconds = 10) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  do {
+    $owners = @(Get-ListeningPortOwnerIds $Port)
+    if ($owners.Count -eq 0) { return }
+    Start-Sleep -Milliseconds 250
+  } while ((Get-Date) -lt $deadline)
+  return $owners
+}
+
+# Throws a readable error naming the process that still holds $Port.
+function Assert-PortReleased([string]$Name, [int]$Port, [int]$TimeoutSeconds = 10) {
+  $owners = @(Wait-PortReleased $Port $TimeoutSeconds)
+  if ($owners.Count -eq 0) { return }
+  $details = @(foreach ($ownerId in $owners) {
+    $proc = Get-Process -Id $ownerId -ErrorAction SilentlyContinue
+    if ($proc) { "PID $ownerId ($($proc.ProcessName))" } else { "PID $ownerId" }
+  })
+  throw "$Name port $Port is still in use by $($details -join ', ') after ${TimeoutSeconds}s. Close that process (or run Stop again), then Start."
+}
+
 function Test-ExpectedNodeProcess(
   [int]$ExpectedPid,
   [string]$ExpectedScript,

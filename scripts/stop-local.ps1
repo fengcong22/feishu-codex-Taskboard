@@ -78,6 +78,7 @@ $targets = @(
     Match = Join-Path $taskboardRoot 'server\index.mjs'
     Node = $node
     ModeFile = $null
+    Port = 47823
   },
   @{
     Name = 'bridge'
@@ -86,6 +87,7 @@ $targets = @(
     Match = Join-Path $root 'src\index.mjs'
     Node = $node
     ModeFile = Join-Path $runtime 'bridge.feishu-mode'
+    Port = 47824
   }
 )
 
@@ -307,7 +309,17 @@ try {
         $refusedTargets += $target.Name
         continue
       }
-      Write-Host "Stopped $($target.Name) (PID $processId)"
+      # The process is gone, but Windows may still hold the listening socket briefly.
+      # Only report success once the port is really free, so an immediate Start
+      # does not hit EADDRINUSE and fail with "not ready".
+      try {
+        Assert-PortReleased $target.Name ([int]$target.Port) 10
+      } catch {
+        Write-Warning "Stopped $($target.Name) (PID $processId), but $($_.Exception.Message)"
+        $refusedTargets += $target.Name
+        continue
+      }
+      Write-Host "Stopped $($target.Name) (PID $processId); port $($target.Port) is free."
     } catch {
       Write-Warning "Skipped $($target.Name) after an unexpected stop error; leaving its process and markers unchanged. $($_.Exception.Message)"
       $refusedTargets += $target.Name
