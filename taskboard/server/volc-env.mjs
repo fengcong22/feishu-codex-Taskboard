@@ -1,3 +1,15 @@
+import path from "node:path";
+
+/** The Volc ASR runtime file shared by both Auto-Cut packages (the one "豆包语音" writes).
+ * An absolute AUTO_CUT_VOLC_ENV wins; otherwise it is derived from an absolute LOCALAPPDATA. */
+export function sharedVolcEnvPath(environment) {
+  const explicit = environment.AUTO_CUT_VOLC_ENV;
+  if (typeof explicit === "string" && path.isAbsolute(explicit)) return explicit;
+  const localAppData = environment.LOCALAPPDATA;
+  if (typeof localAppData !== "string" || !path.isAbsolute(localAppData)) return null;
+  return path.join(localAppData, "Auto-Cut", "auto-cut-lite", "config", ".env");
+}
+
 /** The runtime `.env` keys this settings page manages; everything else in the file is kept. */
 export const VOLC_KEYS = new Set(["VOLC_ASR_APP_ID", "VOLC_ASR_ACCESS_TOKEN", "VOLC_ASR_API_KEY",
   "VOLC_ASR_RESOURCE_ID"]);

@@ -3,6 +3,7 @@ import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { signalProcessTree } from "../shared/process-tree.mjs";
+import { sharedVolcEnvPath } from "./volc-env.mjs";
 import { VM_PMO_QA_RESULT, VM_PMO_QA_REVIEW_RESULT, validateVmPmoAnalyze, validateVmPmoInput,
   validateVmPmoPlan, validateVmPmoRender } from "./vm-pmo-result-validator.mjs";
 
@@ -25,6 +26,9 @@ function processEnvironment(environment) {
   const result = Object.fromEntries(Object.entries(environment)
     .filter(([key]) => allowed.has(key.toLowerCase())));
   result.PYTHONNOUSERSITE = "1";
+  // Only the path is passed; LOCALAPPDATA and credentials stay out of the package process.
+  const volcEnv = sharedVolcEnvPath(environment);
+  if (volcEnv) result.AUTO_CUT_VOLC_ENV = volcEnv;
   return result;
 }
 
