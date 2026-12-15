@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { ApiError } from "./database.mjs";
 import { createWindowsDpapi } from "../shared/dpapi.mjs";
-import { applyVolcEnv } from "./volc-env.mjs";
+import { applyVolcEnv, sharedVolcEnvPath } from "./volc-env.mjs";
 import {
   LOCAL_CREDENTIALS_ENTROPY, LOCAL_CREDENTIALS_VERSION, localCredentialsPath, feishuFromPayload,
   readLocalCredentialsPayload, validFeishuAppId, validFeishuAppSecret,
@@ -174,8 +174,9 @@ export function createLocalAccountStore({ dataDirectory, environment = process.e
   protection = createWindowsDpapi(LOCAL_CREDENTIALS_ENTROPY), fetchImpl = globalThis.fetch,
   larkCliPath = null, runCli = child, now = () => new Date() } = {}) {
   const credentialsFile = localCredentialsPath(dataDirectory);
-  const volcEnvFile = path.join(environment.LOCALAPPDATA ?? "", "Auto-Cut", "auto-cut-lite", "config", ".env");
-  const volcEnvAvailable = Boolean(environment.LOCALAPPDATA) && path.isAbsolute(environment.LOCALAPPDATA);
+  // Same resolution as the VM/PMO runner, so the settings page writes the file the package reads.
+  const volcEnvFile = sharedVolcEnvPath(environment) ?? "";
+  const volcEnvAvailable = Boolean(volcEnvFile);
   const larkExecutable = typeof larkCliPath === "string" && path.isAbsolute(larkCliPath)
     ? larkCliPath
     : (process.platform === "win32" ? "lark-cli.cmd" : "lark-cli");

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 
 import { runVmPmoOffline } from "../server/vm-pmo-offline-runner.mjs";
+import { sharedVolcEnvPath } from "../server/volc-env.mjs";
 import { validateVmPmoInput } from "../server/vm-pmo-result-validator.mjs";
 
 let PYTHON;
@@ -103,18 +104,33 @@ with open(context['result_path'], 'w') as f:
 with open(os.path.join(context['run_dir'], 'env.json'), 'w') as f:
     json.dump({'secret_present': 'FEISHU_APP_SECRET' in os.environ,
                'pythonpath_present': 'PYTHONPATH' in os.environ,
+               'localappdata_present': 'LOCALAPPDATA' in os.environ,
+               'volc_env': os.environ.get('AUTO_CUT_VOLC_ENV'),
                'no_user_site': os.environ.get('PYTHONNOUSERSITE')}, f)
 `);
+  const volcEnv = path.join(current.root, "volc", ".env");
   const outcome = await runVmPmoOffline({ mode: "render", pythonPath: PYTHON, packageRoot: current.root,
     contextPath: current.contextPath, environment: { ...process.env, FEISHU_APP_SECRET: "must-not-pass",
-      PYTHONPATH: current.root } });
+      PYTHONPATH: current.root, AUTO_CUT_VOLC_ENV: volcEnv } });
   assert.equal(outcome.status, "blocked");
   assert.deepEqual(JSON.parse(await readFile(path.join(current.runDir, "argv.json"), "utf8")), [
     "render", "--input", path.join(current.runDir, "input.json"),
     "--context", current.contextPath, "--plan", current.planPath,
   ]);
   assert.deepEqual(JSON.parse(await readFile(path.join(current.runDir, "env.json"), "utf8")),
-    { secret_present: false, pythonpath_present: false, no_user_site: "1" });
+    { secret_present: false, pythonpath_present: false, localappdata_present: false,
+      volc_env: volcEnv, no_user_site: "1" });
+});
+
+test("shared Volc env path: explicit absolute wins, else derived from absolute LOCALAPPDATA", () => {
+  const base = path.resolve(os.tmpdir(), "lad");
+  const explicit = path.resolve(os.tmpdir(), "custom.env");
+  const derived = path.join(base, "Auto-Cut", "auto-cut-lite", "config", ".env");
+  assert.equal(sharedVolcEnvPath({ AUTO_CUT_VOLC_ENV: explicit, LOCALAPPDATA: base }), explicit);
+  assert.equal(sharedVolcEnvPath({ AUTO_CUT_VOLC_ENV: "relative.env", LOCALAPPDATA: base }), derived);
+  assert.equal(sharedVolcEnvPath({ LOCALAPPDATA: base }), derived);
+  assert.equal(sharedVolcEnvPath({ LOCALAPPDATA: "relative" }), null);
+  assert.equal(sharedVolcEnvPath({}), null);
 });
 
 test("runner times out a hung package with a safe error", async (t) => {
