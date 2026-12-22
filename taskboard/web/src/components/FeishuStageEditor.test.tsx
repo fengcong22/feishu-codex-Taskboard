@@ -65,4 +65,36 @@ describe("stage video source kinds", () => {
     const review = screen.getByLabelText("初稿剪辑意见来源类型") as HTMLSelectElement;
     expect([...review.options].map((option) => option.value)).toEqual(["docx_section"]);
   });
+
+  it("lets a revision stage type its own review heading even when write-back headings are supported", () => {
+    function RevisionHarness() {
+      const [value, setValue] = useState(stage({ nameSuffix: "_初审修改" }));
+      return <>
+        <FeishuStageEditor
+          stageId="first_review"
+          value={value}
+          metadataFields={metadataFields}
+          statusOptions={[{ id: "opt_ready", name: "Ready" }]}
+          disabled={false}
+          audioDraft={{ docxAnchorText: "", baseAttachmentFieldId: "", durationToleranceSeconds: 3 }}
+          onChange={setValue}
+          onAudioChange={() => {}}
+          validationErrors={[]}
+          documentWriteback={{ supported: true }}
+        />
+        <output data-testid="review-source">{JSON.stringify(value.reviewSource)}</output>
+      </>;
+    }
+    render(<RevisionHarness />);
+    const kind = screen.getByLabelText("初审修改剪辑意见来源类型") as HTMLSelectElement;
+    expect([...kind.options].map((option) => option.value)).toEqual(["docx_section"]);
+    const heading = screen.getByLabelText("初审修改剪辑意见目录标题") as HTMLInputElement;
+    expect(heading.readOnly).toBe(false);
+    expect(heading.disabled).toBe(false);
+    fireEvent.change(heading, { target: { value: "老师初审意见" } });
+    expect(JSON.parse(screen.getByTestId("review-source").textContent ?? "{}")).toEqual({
+      kind: "docx_section", anchorText: "老师初审意见",
+    });
+    expect((screen.getByLabelText("初审修改成片回写目录标题") as HTMLInputElement).disabled).toBe(false);
+  });
 });
