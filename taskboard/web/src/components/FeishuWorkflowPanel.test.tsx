@@ -3024,23 +3024,24 @@ describe("document_edit_zip write-back headings", () => {
   }
   afterEach(() => { cleanup(); vi.clearAllMocks(); vi.mocked(listFeishuPackages).mockResolvedValue([]); });
 
-  it("names each stage's heading and reads a revision's comments under the previous one", async () => {
+  it("names each stage's heading and lets every stage type its own review heading", async () => {
     setup(["document_writeback_anchor"]);
     await screen.findByText("草稿版本 2");
     await waitFor(() => expect((screen.getByRole("button", { name: "启用" }) as HTMLButtonElement).title).toBe("初稿需要成片回写目录标题"));
     selectSubjectSettingsTab("素材与阶段");
     const review = screen.getByRole("textbox", { name: "初审修改剪辑意见目录标题" }) as HTMLInputElement;
-    expect(review.readOnly).toBe(true);
-    expect(review.value).toBe("");
+    expect(review.readOnly).toBe(false);
+    expect(review.value).toBe("修改意见");
     expect((screen.getByRole("textbox", { name: "初稿剪辑意见目录标题" }) as HTMLInputElement).readOnly).toBe(false);
 
     fireEvent.change(screen.getByRole("textbox", { name: "初稿成片回写目录标题" }), { target: { value: "三、视频初审" } });
-    expect((screen.getByRole("textbox", { name: "初审修改剪辑意见目录标题" }) as HTMLInputElement).value).toBe("三、视频初审");
+    expect((screen.getByRole("textbox", { name: "初审修改剪辑意见目录标题" }) as HTMLInputElement).value).toBe("修改意见");
+    fireEvent.change(screen.getByRole("textbox", { name: "初审修改剪辑意见目录标题" }), { target: { value: "老师初审意见" } });
     fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
     await screen.findByText("草稿版本 3");
     const saved = vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[0][3] as FeishuSubjectConfig;
     expect(saved.stages!.initial.documentWriteback).toEqual({ anchorText: "三、视频初审" });
-    expect(saved.stages!.first_review.reviewSource).toEqual({ kind: "docx_section", anchorText: "三、视频初审" });
+    expect(saved.stages!.first_review.reviewSource).toEqual({ kind: "docx_section", anchorText: "老师初审意见" });
   });
 
   it("disables the heading for a package that writes under fixed headings", async () => {
@@ -3101,7 +3102,7 @@ describe("document_edit_zip write-back headings", () => {
     await screen.findByText("草稿版本 3");
     const saved = vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[0][3] as FeishuSubjectConfig;
     expect(saved.stages!.initial.reviewSource).toEqual({ kind: "none" });
-    expect(saved.stages!.first_review.reviewSource).toEqual({ kind: "docx_section", anchorText: "三、视频初审" });
+    expect(saved.stages!.first_review.reviewSource).toEqual({ kind: "docx_section", anchorText: "修改意见" });
   });
 
   it("greys out no review comments for a package that does not declare it", async () => {
@@ -3110,6 +3111,7 @@ describe("document_edit_zip write-back headings", () => {
     selectSubjectSettingsTab("素材与阶段");
     const kind = screen.getByRole("combobox", { name: "初稿剪辑意见来源类型" }) as HTMLSelectElement;
     expect(Array.from(kind.options).find((option) => option.value === "none")!.disabled).toBe(true);
-    expect(screen.queryByRole("combobox", { name: "初审修改剪辑意见来源类型" })).toBeNull();
+    const revisionKind = screen.getByRole("combobox", { name: "初审修改剪辑意见来源类型" }) as HTMLSelectElement;
+    expect(Array.from(revisionKind.options).map((option) => option.value)).toEqual(["docx_section"]);
   });
 });

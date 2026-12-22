@@ -480,20 +480,6 @@ function normalizeDocumentWriteback(value, name) {
   return { anchorText, insertAfterText };
 }
 
-/**
- * A revision stage reads the teacher's comments under the heading the previous stage was written
- * to, so its review source is derived from that heading rather than typed again. Applied whenever
- * the previous stage names a write-back heading; other stages are left as configured.
- */
-export function deriveRevisionReviewSources(stages) {
-  for (let index = 1; index < STAGE_IDS.length; index += 1) {
-    const previous = stages[STAGE_IDS[index - 1]]?.documentWriteback?.anchorText;
-    const stage = stages[STAGE_IDS[index]];
-    if (previous && stage) stage.reviewSource = { kind: "docx_section", anchorText: previous };
-  }
-  return stages;
-}
-
 function validateMetadataField(metadata, descriptor, name, predicate = null, { required = true, allowIncompleteBindings = false } = {}) {
   descriptor = canonicalizeFieldDescriptor(descriptor, name);
   const id = identifier(descriptor?.fieldId ?? descriptor?.field_id, `${name}.fieldId`, { optional: !required });
@@ -599,7 +585,6 @@ export function validatePhasedSubjectConfig(value, { allowIncompleteBindings = f
       throw fail(`stages.${stageId}.trigger.optionId is required`);
     }
   }
-  deriveRevisionReviewSources(stages);
   const enabled = STAGE_IDS.filter((stageId) => stages[stageId].enabled);
   if (enabled.length === 0) throw fail("at least one stage must be enabled");
   const optionIds = enabled.map((stageId) => JSON.stringify([stages[stageId].trigger.fieldId, stages[stageId].trigger.optionId]));

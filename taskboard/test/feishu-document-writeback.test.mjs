@@ -9,8 +9,8 @@ import { normalizeSourceManifest } from "../server/feishu-source-manifest.mjs";
 import { validatePhasedSubjectConfig } from "../server/feishu-workflow-stages.mjs";
 import { validateSubjectConfig as validateBridgeSubject } from "../../src/workflow-config.mjs";
 
-// docs/document-writeback-anchor-design.md: one write-back heading per stage; a revision stage
-// reads its comments under the heading the stage before it was written to.
+// docs/document-writeback-anchor-design.md: one write-back heading per stage; every stage types
+// its own review source heading, the write-back heading never fills it in.
 const SUBJECT = "bas_writeback:tbl_civics";
 const EDIT = "auto-cut-autoedit";
 const OLD_EDIT = "auto-cut-autoedit-old";
@@ -116,21 +116,26 @@ async function fixture(t) {
   };
 }
 
-test("revision stages read under the previous stage's write-back heading", async (t) => {
+test("revision stages keep their own typed review source when write-back headings are set", async (t) => {
   const f = await fixture(t);
-  const saved = await f.save(EDIT, { enabled: ["initial", "first_review"], headings: { initial: "三、视频初审", first_review: "四、视频终审" } });
+  const saved = await f.save(EDIT, {
+    enabled: ["initial", "first_review"],
+    headings: { initial: "三、视频初审", first_review: "四、视频终审" },
+    reviewSources: { first_review: { kind: "docx_section", anchorText: "老师初审意见" } },
+  });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const stages = saved.body.config.stages;
   assert.deepEqual(stages.initial.documentWriteback, { anchorText: "三、视频初审" });
-  assert.deepEqual(stages.first_review.reviewSource, { kind: "docx_section", anchorText: "三、视频初审" });
-  assert.deepEqual(stages.final_review.reviewSource, { kind: "docx_section", anchorText: "四、视频终审" });
-  assert.equal(stages.initial.reviewSource.anchorText, "修改意见");        // the draft's own comments stay as typed
+  assert.deepEqual(stages.first_review.reviewSource, { kind: "docx_section", anchorText: "老师初审意见" });
+  // A stage whose review source was not touched keeps what it had; the previous heading is not copied in.
+  assert.deepEqual(stages.final_review.reviewSource, { kind: "docx_section", anchorText: "修改意见" });
+  assert.equal(stages.initial.reviewSource.anchorText, "修改意见");
 
   const enabled = await f.enable(EDIT);
   assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
   const bridge = f.synced.at(-1).stages;
   assert.deepEqual(bridge.first_review.documentWriteback, { anchorText: "四、视频终审" });
-  assert.equal(bridge.first_review.reviewSource.anchorText, "三、视频初审");
+  assert.equal(bridge.first_review.reviewSource.anchorText, "老师初审意见");
   assert.equal(Object.hasOwn(bridge.final_review, "documentWriteback"), false);
 });
 
@@ -189,7 +194,8 @@ test("write-back headings are validated by Taskboard and Bridge alike", () => {
   }
   const ok = validatePhasedSubjectConfig(subject(stage({ anchor_text: "  视频初审 " })));
   assert.deepEqual(ok.stages.initial.documentWriteback, { anchorText: "视频初审" });
-  assert.deepEqual(ok.stages.first_review.reviewSource, { kind: "docx_section", anchorText: "视频初审" });
+  // The write-back heading does not overwrite a revision stage's typed review source.
+  assert.deepEqual(ok.stages.first_review.reviewSource, { kind: "docx_section", anchorText: "意见" });
   assert.equal(Object.hasOwn(validatePhasedSubjectConfig(subject(stage(null))).stages.initial, "documentWriteback"), false);
 
   const bridgeStage = (documentWriteback) => validateBridgeSubject({
@@ -293,8 +299,8 @@ test("an initial draft may read no review comments only with a package that decl
     headings: { initial: "视频初审", first_review: "视频终审" } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.deepEqual(saved.body.config.stages.initial.reviewSource, { kind: "none" });
-  // The revision still reads under the draft's write-back heading.
-  assert.deepEqual(saved.body.config.stages.first_review.reviewSource, { kind: "docx_section", anchorText: "视频初审" });
+  // The revision keeps its own review source; the draft's write-back heading is not copied into it.
+  assert.deepEqual(saved.body.config.stages.first_review.reviewSource, { kind: "docx_section", anchorText: "修改意见" });
   const enabled = await f.enable(NONE_EDIT);
   assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
   assert.deepEqual(f.synced.at(-1).stages.initial.reviewSource, { kind: "none" });

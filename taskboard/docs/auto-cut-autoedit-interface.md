@@ -130,8 +130,8 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
   Taskboard 每次需要时直接读包工作区的 manifest 判断（包卡片的 `identity.inputs` 也会列出）。
 - 学科配置每个阶段可带 `documentWriteback: { "anchorText": "视频初审" }`（去首尾空格后非空、最长 512 字，是标题文字不是路径）。
   只有 `document_edit_zip` 学科能带，其他模板保存、导入、启用时报 `DOCUMENT_WRITEBACK_UNSUPPORTED`。
-- 初审修改、终审修改阶段的 `reviewSource` 不再人工填写：保存时 Taskboard 设为
-  `{ "kind": "docx_section", "anchorText": <上一阶段的回写标题> }`。初稿的 `reviewSource` 照旧手填。
+- 三个阶段（初稿、初审修改、终审修改）的 `reviewSource` 都由学科手动填写；Taskboard 原样保存和冻结，
+  不根据 `documentWriteback` 推导或覆盖它（2026-12-21 起；此前初审修改、终审修改由 Taskboard 设为上一阶段的回写标题）。
 - 启用时，包声明了支持：每个已启用阶段都要有回写标题；初审修改或终审修改启用时，上一阶段也要有（即使它没启用）；
   否则 `DOCUMENT_WRITEBACK_REQUIRED`。各阶段标题不能相同（`DOCUMENT_WRITEBACK_DUPLICATE`）。
   包没有声明支持而学科填了回写标题，启用报 `DOCUMENT_WRITEBACK_UNSUPPORTED`，因此冻结的学科版本只在包支持时才带这个字段。
@@ -153,8 +153,8 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
   `DOCUMENT_WRITEBACK_INSERT_AFTER_UNSUPPORTED`。运行时本阶段填了才写入素材清单 `document.writeback_insert_after_text`
   并计入清单哈希；没填时不带这个字段，不传空字符串。剪辑包遇到它没有与 `writeback_anchor_text` 一起出现、为空或超过
   512 字时报 `source_manifest_invalid`，Taskboard 的素材清单校验同样拒绝。
-- 页面：所选包是本模板时，「素材与阶段」每个阶段有“成片回写目录标题”；包支持时初审修改、终审修改的“剪辑意见目录标题”
-  只读，显示上一阶段的回写标题；包不支持时回写标题输入框置灰，提示“当前剪辑包版本按固定标题回写”。
+- 页面：所选包是本模板时，「素材与阶段」每个阶段有“成片回写目录标题”；包支持时回写标题输入框可填，
+  包不支持时置灰，提示“当前剪辑包版本按固定标题回写”。三个阶段的“剪辑意见目录标题”都由学科手动填写。
   回写标题下方是可选的“新建时插在哪个目录下方”，包没声明 `document_writeback_insert_after` 时置灰。
 - 已启用的学科升级后要补填回写标题并重新启用，才会改用新行为；在途任务使用已冻结的学科版本，不受影响。
 
@@ -164,7 +164,7 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
 
 - 能力声明：剪辑包 `PACKAGE-MANIFEST.json` 的 `interface.inputs` 含 `"draft_review_none"`。
 - 学科配置：只有本模板的**初稿**可以把 `stages.initial.reviewSource` 设为 `{ "kind": "none" }`，不带 `anchorText`
-  或其他字段（带了即 400）。初审修改、终审修改不接受 `none`（它们的意见来源由上一阶段回写标题自动填）。
+  或其他字段（带了即 400）。初审修改、终审修改不接受 `none`（它们的剪辑意见来源与初稿一样手填文档目录）。
   Lite（`document_draft_zip`）或其他模板遇到即 `REVIEW_SOURCE_NONE_UNSUPPORTED`；本模板但包没声明
   `draft_review_none` 时，保存草稿、导入共享配置和启用都以 `REVIEW_SOURCE_NONE_UNSUPPORTED` 拒绝。Bridge 的配置校验
   同样只在 `initial` 阶段接受它。

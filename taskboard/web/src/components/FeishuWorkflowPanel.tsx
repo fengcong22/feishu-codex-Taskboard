@@ -22,7 +22,6 @@ import {
   DOCUMENT_WRITEBACK_INPUT,
   DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT,
   DRAFT_REVIEW_NONE_INPUT,
-  deriveRevisionReviewSources,
   FeishuStageEditor,
   isAttachmentField,
   isSingleSelectField,
@@ -1331,7 +1330,7 @@ export function FeishuWorkflowPanel({
     const stages = { ...subjectForm.stages, [stageId]: value as FeishuStageConfig };
     setSubjectForm({
       ...subjectForm,
-      stages: writebackSupported ? deriveRevisionReviewSources(stages) : stages,
+      stages,
     });
   }
 
@@ -2151,9 +2150,6 @@ export function FeishuWorkflowPanel({
                 supported: writebackSupported,
                 insertAfterSupported: writebackInsertAfterSupported,
                 reviewNoneSupported,
-                ...(writebackSupported && stageId !== "initial" ? {
-                  previousAnchor: subjectForm.stages![PHASE_IDS[PHASE_IDS.indexOf(stageId) - 1]].documentWriteback?.anchorText ?? null,
-                } : {}),
               } : undefined}
               enableReviseTrigger={stageId === "initial" && isEditWorkflow}
             />)}

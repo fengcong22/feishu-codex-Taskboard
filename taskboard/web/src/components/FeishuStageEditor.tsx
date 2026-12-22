@@ -58,8 +58,7 @@ export interface FeishuStageValue {
 
 /**
  * document_edit_zip only. `supported`: the package writes under a named heading (otherwise the
- * field is shown disabled). `previousAnchor`: for a revision stage of a supporting package, the
- * heading the stage before was written to, where its comments are read (null: not set yet).
+ * field is shown disabled).
  */
 export interface FeishuStageWritebackProps {
   supported: boolean;
@@ -67,7 +66,6 @@ export interface FeishuStageWritebackProps {
   insertAfterSupported?: boolean;
   /** The package can cut an initial draft without review comments (reviewSource kind "none"). */
   reviewNoneSupported?: boolean;
-  previousAnchor?: string | null;
 }
 
 export const DOCUMENT_WRITEBACK_INPUT = "document_writeback_anchor";
@@ -78,20 +76,6 @@ export const DRAFT_REVIEW_NONE_INPUT = "draft_review_none";
 function writebackValue(anchorText: string, insertAfterText: string): FeishuStageValue["documentWriteback"] {
   if (!anchorText && !insertAfterText) return null;
   return { anchorText, ...(insertAfterText ? { insertAfterText } : {}) };
-}
-const WRITEBACK_STAGE_ORDER: FeishuStageId[] = ["initial", "first_review", "final_review"];
-
-/** A revision stage reads its comments under the previous stage's write-back heading. */
-export function deriveRevisionReviewSources<T extends Pick<FeishuStageValue, "reviewSource" | "documentWriteback">>(
-  stages: Record<FeishuStageId, T>,
-): Record<FeishuStageId, T> {
-  const next = { ...stages };
-  for (let index = 1; index < WRITEBACK_STAGE_ORDER.length; index += 1) {
-    const previous = next[WRITEBACK_STAGE_ORDER[index - 1]]?.documentWriteback?.anchorText?.trim();
-    const stageId = WRITEBACK_STAGE_ORDER[index];
-    if (previous && next[stageId]) next[stageId] = { ...next[stageId], reviewSource: { kind: "docx_section", anchorText: previous } };
-  }
-  return next;
 }
 
 export interface FeishuStageAudioDraft {
@@ -430,21 +414,7 @@ export function FeishuStageEditor({
       </div>
       <div className="feishu-stage-source-grid">
         {sourceControl("videoSource", "视频")}
-        {documentWriteback?.supported && documentWriteback.previousAnchor !== undefined
-          ? <div className="feishu-stage-source-group">
-            <label>
-              <span>剪辑意见目录标题</span>
-              <input
-                aria-label={`${label}剪辑意见目录标题`}
-                value={documentWriteback.previousAnchor ?? ""}
-                readOnly
-                disabled
-                placeholder="请先填写上一阶段的成片回写目录标题"
-              />
-            </label>
-            <small>读取上一阶段回写位置下的意见</small>
-          </div>
-          : sourceControl("reviewSource", "剪辑意见")}
+        {sourceControl("reviewSource", "剪辑意见")}
         {documentWriteback && <div className="feishu-stage-source-group">
           <label>
             <span>成片回写目录标题</span>
