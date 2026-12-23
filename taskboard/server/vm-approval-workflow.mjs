@@ -12,6 +12,13 @@ const RETRYABLE = new Set(["VM_API_TIMEOUT", "VM_API_TRANSPORT_FAILED", "VM_API_
   "VM_API_PAGINATION_INVALID", "VM_API_RESPONSE_INVALID", "VM_API_RESPONSE_TOO_LARGE"]);
 const RESOLUTION = Object.freeze({ width: 1280, height: 720 });
 const WAIT_MS = 7 * 24 * 60 * 60 * 1000;
+// Baseline and reconciliation share one bounded window around the persisted submission intent.
+const SUBMISSION_WINDOW_BACKWARD_MS = 5000;
+const SUBMISSION_WINDOW_FORWARD_MS = 60 * 60 * 1000;
+function submissionWindow(intendedAt) {
+  if (!Number.isSafeInteger(intendedAt)) fail("VM_APPROVAL_STATE_INVALID");
+  return { fromMs: intendedAt - SUBMISSION_WINDOW_BACKWARD_MS, toMs: intendedAt + SUBMISSION_WINDOW_FORWARD_MS };
+}
 function fail(code) { throw new VmSourceError(code); }
 function object(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
 function text(value, max = 200) {
@@ -364,9 +371,9 @@ export async function processVmApproval(store, id, {
       const departments = result?.data?.department_infos;
       const selected = Array.isArray(departments) ? departments.filter((item) => item?.name === request.department) : [];
       if (selected.length !== 1 || !text(selected[0].id) || !ID.test(selected[0].id)) fail("VM_DEPARTMENT_INVALID");
-      const before = await client.listApplications();
-      job.baseline_ids = before.list.map((item) => item.id);
       job.intended_at = now();
+      const before = await client.listApplications(submissionWindow(job.intended_at));
+      job.baseline_ids = before.list.map((item) => item.id);
       job.status = "submitting";
       job.submission_attempts = 1;
       save(); // Commit before the only permitted submit attempt, even if its response is lost.
@@ -385,7 +392,7 @@ export async function processVmApproval(store, id, {
     }
     if (["submitting", "reconciling"].includes(job.status)) {
       job.status = "reconciling";
-      const result = await client.listApplications();
+      const result = await client.listApplications(submissionWindow(job.intended_at));
       const baseline = new Set(job.baseline_ids);
       const matches = result.list.filter((item) => !baseline.has(item.id)
         && Date.parse(item.createdAt) >= job.intended_at - 5000 && matchesApplication(item, job));

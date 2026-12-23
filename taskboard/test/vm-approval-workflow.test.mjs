@@ -326,6 +326,26 @@ test("wait extension rejects active and terminal jobs and respects worker leases
   assert.equal(f.store.get(job.id).last_error, "VM_APPROVAL_WAIT_EXPIRED");
 });
 
+test("baseline and reconciliation query one bounded window around the persisted intent", async (t) => {
+  const f = await fixture(t);
+  const original = f.client.listApplications;
+  const windows = [];
+  f.client.listApplications = async (options) => {
+    windows.push(options);
+    return original(options);
+  };
+  const job = f.enqueue();
+  const intendedAt = f.now();
+  const waiting = await f.tick(job.id);
+  assert.equal(waiting.status, "waiting_approval");
+  assert.equal(waiting.intended_at, intendedAt);
+  assert.deepEqual(windows, [
+    { fromMs: intendedAt - 5000, toMs: intendedAt + 60 * 60 * 1000 },
+    { fromMs: intendedAt - 5000, toMs: intendedAt + 60 * 60 * 1000 },
+  ]);
+  assert.equal(f.submitted, 1);
+});
+
 test("crash after intent commit recovers by reconciliation and never submits again", async (t) => {
   const f = await fixture(t);
   const job = f.enqueue();

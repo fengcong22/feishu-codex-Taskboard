@@ -117,7 +117,7 @@ VM 下载需要先申请审批。审批通过后，邮件中的 `https://vm.yang
 | `POST /api/video-manager/video/getVideoList` | `{pageIndex, pageSize, videoIds}` 精确查询，要求唯一目标的 `id` 等于输入 VMID。 |
 | `POST /api/feishu-open-apis/contact/v1/department/detail/batch_get` | 请求 `department_ids` 来自当前身份；唯一匹配选定部门名称，提交其 `id`。 |
 | `POST /api/video-manager/video/applyVideo` | 提交申请；本次返回空对象，需通过列表核对新增记录，不把 HTTP 成功当作已获批。 |
-| `POST /api/video-manager/videoApply/getVideoApplys` | `{page, size, beginTime, endTime, applyType:"VIDEO_DOWNLOAD"}` 返回 `{list,count}`；`instanceCode` 可精确关联飞书审批。日期为空的默认查询已实测有效，同日 `beginTime=endTime` 返回零条，不能据此认定没有提交成功。 |
+| `POST /api/video-manager/videoApply/getVideoApplys` | `{page, size, beginTime, endTime, applyType:"VIDEO_DOWNLOAD"}` 返回 `{list,count}`；`instanceCode` 可精确关联飞书审批。`beginTime`/`endTime` 按北京时间（UTC+8）填写 `YYYY-MM-DD HH:MM:SS`，按申请 `createdAt` 过滤：起点所在秒包含、终点所在秒不包含；`beginTime=endTime` 返回零条。日期为空的全量查询会扫描全部历史，遇到无法签名的历史记录（实测 2025-11-04 11:27 一分钟内有此类记录）返回 HTTP 500 `ORIGIN_SIGN_FAILED`；Taskboard 审批客户端不再使用空日期全量分页，只查询本轮持久化提交意图 `intended_at` 前后有界窗口（前 5 秒到后 1 小时），基线查询和提交后对账共用同一窗口。 |
 | `GET /api/video-manager/videoApply/getVideoApply?id={applicationId}` | 按 VM 申请 ID 查询审批状态、质量和 `urlObjList`；资源地址无需邮件。 |
 
 申请字段包括 `videoIds`、`applyReason`、`department`、`videoUse`、`videoQuality`、`fileBase64`、`watermark`、`feishuUserName`、`feishuOpenId`、`feishuDepartmentId`、`feishuUserId`、`feishuUserEmail`、`isMergeSubtitle`。本次用途 `ORIGINAL` 对应质量 `HIGH`（VM 枚举为 1280x720），空模板和水印，不合并字幕。`department` 为所选部门选项 ID，`feishuDepartmentId` 按现有页面行为取当前身份的首个部门 ID；两个字段不可混同。请求仅使用用户正常授权取得的身份，不使用公开前端中的其他服务密钥。
