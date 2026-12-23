@@ -100,19 +100,32 @@ test("rejected responses never publish a rotated credential", async () => {
   }
 });
 
-test("lists every application using empty dates and stable page counts", async () => {
+const WINDOW = { fromMs: Date.parse("2026-12-22T03:20:00.000Z"), toMs: Date.parse("2026-12-22T03:21:00.000Z") };
+
+test("lists applications in one bounded Beijing time window with stable page counts", async () => {
   const first = Array.from({ length: 100 }, (_, index) => ({ id: `application-${index}` }));
   const last = [{ id: "application-100" }, { id: "application-101" }];
   const { client, calls } = fixture([response({ list: first, count: 102 }), response({ list: last, count: 102 })]);
-  assert.deepEqual(await client.listApplications(), { list: [...first, ...last], count: 102 });
+  assert.deepEqual(await client.listApplications(WINDOW), { list: [...first, ...last], count: 102 });
   assert.deepEqual(calls.map((call) => call.parsedBody), [1, 2].map((page) => ({
-    page, size: 100, beginTime: "", endTime: "", applyType: "VIDEO_DOWNLOAD",
+    page, size: 100, beginTime: "2026-12-22 11:20:00", endTime: "2026-12-22 11:21:01",
+    applyType: "VIDEO_DOWNLOAD",
   })));
+});
+
+test("formats window bounds in Beijing local time with an inclusive end second", async () => {
+  const midnight = Date.parse("2026-12-22T16:00:00.000Z");
+  const { client, calls } = fixture([response({ list: [], count: 0 })]);
+  await client.listApplications({ fromMs: midnight - 1, toMs: midnight + 999 });
+  assert.deepEqual(calls[0].parsedBody, {
+    page: 1, size: 100, beginTime: "2026-12-22 23:59:59", endTime: "2026-12-23 00:00:01",
+    applyType: "VIDEO_DOWNLOAD",
+  });
 });
 
 test("accepts an empty complete application list", async () => {
   const { client, calls } = fixture([response({ list: [], count: 0 })]);
-  assert.deepEqual(await client.listApplications(), { list: [], count: 0 });
+  assert.deepEqual(await client.listApplications(WINDOW), { list: [], count: 0 });
   assert.equal(calls.length, 1);
 });
 
@@ -129,15 +142,15 @@ test("rejects malformed, duplicated, changing or silently truncated application 
   ];
   for (const pages of cases) {
     const { client } = fixture(pages.map((page) => response(page)));
-    await assert.rejects(client.listApplications(), { code: "VM_API_PAGINATION_INVALID" });
+    await assert.rejects(client.listApplications(WINDOW), { code: "VM_API_PAGINATION_INVALID" });
   }
 });
 
 test("fails visibly at application and pagination limits instead of returning incomplete results", async () => {
   const oversized = fixture([response({ list: [], count: 10_001 })]);
-  await assert.rejects(oversized.client.listApplications(), { code: "VM_API_LIMIT_EXCEEDED" });
+  await assert.rejects(oversized.client.listApplications(WINDOW), { code: "VM_API_LIMIT_EXCEEDED" });
   const capped = fixture(Array.from({ length: 100 }, (_, index) => response({ list: [{ id: `id-${index}` }], count: 101 })));
-  await assert.rejects(capped.client.listApplications(), { code: "VM_API_LIMIT_EXCEEDED" });
+  await assert.rejects(capped.client.listApplications(WINDOW), { code: "VM_API_LIMIT_EXCEEDED" });
   assert.equal(capped.calls.length, 100);
 });
 
@@ -159,6 +172,12 @@ test("rejects invalid configuration and endpoint inputs before network requests"
   }
   for (const ids of [null, [], ["dep-1", "dep-1"], [1], Array(101).fill("dep-1")]) {
     assert.throws(() => client.getDepartments(ids), { code: "VM_API_INPUT_INVALID" });
+  }
+  for (const options of [undefined, null, [], {}, { fromMs: 0 }, { fromMs: 1000, toMs: 999 },
+    { fromMs: -1, toMs: 1000 }, { fromMs: 0.5, toMs: 1000 }, { fromMs: 0, toMs: 1000, extra: true },
+    { fromMs: 0, toMs: Date.UTC(9999, 11, 31, 16, 0, 0) }, { fromMs: 0, toMs: Number.MAX_SAFE_INTEGER },
+  ]) {
+    await assert.rejects(client.listApplications(options), { code: "VM_API_INPUT_INVALID" });
   }
   for (const body of [undefined, null, [], "raw", { toJSON() { throw new Error(TOKEN); } }]) {
     await assert.rejects(client.submitApplication(body), { code: "VM_API_INPUT_INVALID" });

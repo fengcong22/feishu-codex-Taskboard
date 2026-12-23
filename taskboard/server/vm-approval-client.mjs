@@ -7,6 +7,8 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 100;
 const MAX_APPLICATIONS = 10_000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
+const MAX_APPLICATION_WINDOW_MS = Date.UTC(9999, 11, 31, 15, 59, 58, 999);
 const ERROR_CODES = new Set([
   "VM_AUTH_REQUIRED", "VM_API_INPUT_INVALID", "VM_API_TIMEOUT", "VM_API_TRANSPORT_FAILED",
   "VM_API_HTTP_FAILED", "VM_API_RESPONSE_TOO_LARGE", "VM_API_RESPONSE_INVALID",
@@ -31,6 +33,25 @@ function normalizeToken(value) {
 function identifier(value) {
   if (typeof value !== "string" || !IDENTIFIER.test(value)) fail("VM_API_INPUT_INVALID");
   return value;
+}
+
+function beijingTime(epochMs) {
+  const date = new Date(epochMs + BEIJING_OFFSET_MS);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
+    + ` ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
+}
+
+function applicationWindow(options) {
+  if (!plainObject(options) || Object.keys(options).length !== 2
+    || !Number.isSafeInteger(options.fromMs) || !Number.isSafeInteger(options.toMs)
+    || options.fromMs < 0 || options.toMs < options.fromMs || options.toMs > MAX_APPLICATION_WINDOW_MS) {
+    fail("VM_API_INPUT_INVALID");
+  }
+  // The remote filter compares UTC createdAt against Beijing local seconds: begin inclusive, end exclusive.
+  const beginSeconds = Math.floor(options.fromMs / 1000) * 1000;
+  const endSeconds = (Math.floor(options.toMs / 1000) + 1) * 1000;
+  return { beginTime: beijingTime(beginSeconds), endTime: beijingTime(endSeconds) };
 }
 
 async function readJson(response, signal) {
@@ -147,13 +168,14 @@ export function createVmApprovalClient({ token, fetchImpl = globalThis.fetch, ti
       if (new Set(ids).size !== ids.length) fail("VM_API_INPUT_INVALID");
       return request("/api/feishu-open-apis/contact/v1/department/detail/batch_get", { department_ids: ids });
     },
-    async listApplications() {
+    async listApplications(options) {
+      const window = applicationWindow(options);
       const list = [];
       const seen = new Set();
       let count;
       for (let page = 1; page <= MAX_PAGES; page += 1) {
         const result = await request("/api/video-manager/videoApply/getVideoApplys", {
-          page, size: PAGE_SIZE, beginTime: "", endTime: "", applyType: "VIDEO_DOWNLOAD",
+          page, size: PAGE_SIZE, ...window, applyType: "VIDEO_DOWNLOAD",
         });
         if (!plainObject(result) || !Array.isArray(result.list) || result.list.length > PAGE_SIZE
           || !Number.isSafeInteger(result.count) || result.count < 0) fail("VM_API_PAGINATION_INVALID");
