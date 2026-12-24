@@ -93,7 +93,6 @@ function validSubject(subject) {
     || !Number.isSafeInteger(subject.configVersion) || subject.configVersion < 1
     || !controlledAlias(subject.packageRoute?.packageAlias)) return false;
 
-  const workflow = subject.vmWorkflow;
   return Boolean(configuredStages(subject) && configuredArchive(subject));
 }
 

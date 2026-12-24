@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { chmod, mkdir, open, readFile, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -45,7 +45,6 @@ import { ApiError, TaskboardDatabase } from "./database.mjs";
 import { createJiraConfigStore } from "./jira-config.mjs";
 import { createJiraIntegration } from "./jira-integration.mjs";
 import { ProjectSummaryService } from "./project-summary.mjs";
-import { codexInvocation } from "../shared/codex-invocation.mjs";
 import { createFeishuWorkflowStore, subjectProjectId } from "./feishu-workflow-store.mjs";
 import { STAGE_IDS } from "./feishu-workflow-stages.mjs";
 import { feishuStageTaskTitle, TASK_TITLE_MAX_LENGTH } from "./feishu-task-title.mjs";
@@ -2617,157 +2616,6 @@ export async function scanDevelopmentContexts(
   } catch {
     return { workspacePath, contexts: [] };
   }
-}
-
-async function discoverSkills(codexExecutable, workspacePath, processEnv) {
-  const entries = await new Promise((resolve, reject) => {
-    const invocation = codexInvocation(codexExecutable, ["app-server", "--stdio"]);
-    const child = spawn(invocation.command, invocation.args, {
-      cwd: workspacePath,
-      env: processEnv,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    let settled = false;
-    let buffer = "";
-    const timeout = setTimeout(() => {
-      finish(new Error("Timed out while reading Codex skills"));
-    }, 10_000);
-
-    function finish(error, value) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      child.stdin.end();
-      child.kill("SIGTERM");
-      if (error) reject(error);
-      else resolve(value);
-    }
-
-    function send(message) {
-      child.stdin.write(`${JSON.stringify(message)}\n`);
-    }
-
-    function handleMessage(message) {
-      if (message?.id === 1) {
-        if (message.error) {
-          finish(new Error("Codex app-server rejected initialization"));
-          return;
-        }
-        send({ method: "initialized" });
-        send({
-          id: 2,
-          method: "skills/list",
-          params: { cwds: [workspacePath], forceReload: false },
-        });
-        return;
-      }
-      if (message?.id !== 2) return;
-      if (message.error) {
-        finish(new Error("Codex app-server could not list skills"));
-        return;
-      }
-      finish(null, Array.isArray(message.result?.data) ? message.result.data : []);
-    }
-
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      buffer += chunk;
-      let newlineIndex = buffer.indexOf("\n");
-      while (newlineIndex >= 0) {
-        const line = buffer.slice(0, newlineIndex).trim();
-        buffer = buffer.slice(newlineIndex + 1);
-        if (line) {
-          try {
-            handleMessage(JSON.parse(line));
-          } catch {}
-        }
-        newlineIndex = buffer.indexOf("\n");
-      }
-    });
-    child.stdin.on("error", (error) => finish(error));
-    child.once("error", (error) => finish(error));
-    child.once("exit", (code, signal) => {
-      if (!settled) {
-        finish(new Error(`Codex app-server exited before listing skills (${signal || code})`));
-      }
-    });
-    child.once("spawn", () => {
-      send({
-        id: 1,
-        method: "initialize",
-        params: {
-          clientInfo: { name: "codex-taskboard", version: "0.1.0" },
-          capabilities: { experimentalApi: true },
-        },
-      });
-    });
-  });
-
-  const unique = new Map();
-  for (const entry of entries) {
-    if (!Array.isArray(entry?.skills)) continue;
-    for (const skill of entry.skills) {
-      if (
-        !skill
-        || typeof skill !== "object"
-        || skill.enabled === false
-        || typeof skill.name !== "string"
-        || !skill.name.trim()
-      ) {
-        continue;
-      }
-      const id = skill.name.trim();
-      if (unique.has(id)) continue;
-      const displayName = typeof skill.interface?.displayName === "string"
-        ? skill.interface.displayName.trim()
-        : "";
-      unique.set(id, {
-        id,
-        label: displayName || id,
-        description: typeof skill.description === "string" ? skill.description.trim() : "",
-        path: typeof skill.path === "string" ? skill.path.trim() : "",
-        scope: ["user", "repo", "system", "admin"].includes(skill.scope)
-          ? skill.scope
-          : "user",
-      });
-    }
-  }
-  return [...unique.values()].sort((left, right) => left.label.localeCompare(right.label));
-}
-
-async function discoverMcpServers(codexExecutable, processEnv) {
-  const invocation = codexInvocation(codexExecutable, ["mcp", "list", "--json"]);
-  const result = await execFileAsync(invocation.command, invocation.args, {
-    env: processEnv,
-    timeout: 8_000,
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  const entries = JSON.parse(result.stdout);
-  if (!Array.isArray(entries)) throw new Error("Codex returned an invalid MCP server list");
-  return entries
-    .filter((entry) => (
-      entry
-      && typeof entry === "object"
-      && typeof entry.name === "string"
-      && entry.name.trim()
-      && entry.enabled !== false
-    ))
-    .map((entry) => ({
-      id: entry.name.trim(),
-      label: entry.name.trim(),
-      transport: typeof entry.transport?.type === "string"
-        ? entry.transport.type
-        : "unknown",
-    }))
-    .sort((left, right) => left.label.localeCompare(right.label));
-}
-
-async function discoverWorkflowCapabilities(resolved, workspacePath, processEnv) {
-  const [skills, mcpServers] = await Promise.all([
-    discoverSkills(resolved.codexExecutable, workspacePath, processEnv),
-    discoverMcpServers(resolved.codexExecutable, processEnv),
-  ]);
-  return { skills, mcpServers };
 }
 
 export function resolveServerOptions(options = {}) {

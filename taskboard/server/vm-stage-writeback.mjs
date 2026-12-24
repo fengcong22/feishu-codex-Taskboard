@@ -80,7 +80,6 @@ function activeSubject(subject, run) {
 }
 
 function optionId(option) { return option?.optionId ?? option?.option_id ?? option?.id; }
-function optionName(option) { return option?.name ?? option?.value; }
 function fieldId(field) { return field?.fieldId ?? field?.field_id; }
 function fieldName(field) { return field?.fieldName ?? field?.field_name; }
 function fieldUiType(field) { return field?.uiType ?? field?.ui_type; }

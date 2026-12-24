@@ -818,12 +818,11 @@ function projectFromRow(row) {
     id: row.id,
     name: row.name,
     workspacePath: row.workspace_path,
-    source: row.id === JIRA_PROJECT_ID ? "jira" : "local",
     labels: JSON.parse(row.labels),
     issueCount: Number(row.issue_count ?? 0),
     archivedIssueCount: Number(row.archived_issue_count ?? 0),
     archivedAt: row.archived_at ?? null,
-    source: row.source ?? "local",
+    source: row.id === JIRA_PROJECT_ID ? "jira" : (row.source ?? "local"),
     subjectKey: row.subject_key ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -2489,7 +2488,7 @@ export class TaskboardDatabase {
         SELECT active_view_id, read_only${hasFrozenActiveViewId ? ", frozen_active_view_id" : ""}
         FROM feishu_unified_view_sets WHERE subject_key = ?
       `).get(subjectKey);
-      if (!viewSet || !Boolean(viewSet.read_only)) return null;
+      if (!viewSet || !viewSet.read_only) return null;
       this.#ensureUnifiedWorkflowViewsLocked(subjectKey);
       const repairedViewSet = this.#getUnifiedWorkflowViewSet(subjectKey);
       const validViewIds = new Set(
@@ -2661,7 +2660,7 @@ export class TaskboardDatabase {
     const nextDefaultViewId = validViewIds.has(viewSet.default_view_id)
       ? viewSet.default_view_id
       : SYSTEM_UNIFIED_WORKFLOW_VIEW_ID;
-    const nextActiveViewId = Boolean(viewSet.read_only)
+    const nextActiveViewId = viewSet.read_only
       ? SYSTEM_UNIFIED_WORKFLOW_VIEW_ID
       : validViewIds.has(viewSet.active_view_id)
         ? viewSet.active_view_id
@@ -3169,7 +3168,7 @@ export class TaskboardDatabase {
       this.#assertUnifiedWorkflowWritable(subject, viewSet);
       this.#assertUnifiedWorkflowRevision(stateRevision, viewSet.revision);
       const view = this.#getUnifiedWorkflowView(subjectKey, viewId);
-      if (Boolean(view.is_system)) {
+      if (view.is_system) {
         throw new ApiError(409, "SYSTEM_VIEW_PROTECTED", "The all-stages system view cannot be deleted");
       }
       const removed = this.database.prepare(`

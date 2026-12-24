@@ -132,7 +132,6 @@ const app = createBridgeServer({
   port: config.port,
   bridgeSecret: process.env.CODEX_FEISHU_BRIDGE_SECRET ?? null,
   metadataReader,
-  workflowStore,
   getSubjectVersion: (subjectKey, configVersion) => (
     workflowRuntime.getSubjectVersion(subjectKey, configVersion)
   ),

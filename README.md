@@ -319,7 +319,7 @@ Set-Location ..
 
 ## 团队交接与健康检查
 
-完整验证命令为 `npm run test:ci`，依次执行 Node 测试、Taskboard 类型检查、前端构建和组件测试。测试环境需有 Node.js 22.13 或更高版本、Python 3.11，以及 PATH 中可调用的 `ffmpeg`、`ffprobe`（含 H.264/AAC 编解码支持）；CI 会显式安装并检查这些媒体依赖。VM 测试夹具在创建临时目录后通过 `realpath` 取得规范路径，避免 Windows 用户目录短文件名导致测试输入不符合生产路径校验要求。
+完整验证命令为 `npm run test:ci`，依次执行 ESLint 静态检查（根目录 `eslint.config.mjs`，覆盖服务端、共享模块、脚本与测试的 `.mjs`）、Node 测试、Taskboard 类型检查、前端构建和组件测试。ESLint 对源码中的未定义变量、重复对象键、悬空赋值和未使用变量报错，对测试文件中的未使用变量只警告；校验控制字符的正则等历史写法不拦截。测试环境需有 Node.js 22.13 或更高版本、Python 3.11，以及 PATH 中可调用的 `ffmpeg`、`ffprobe`（含 H.264/AAC 编解码支持）；CI 会显式安装并检查这些媒体依赖。VM 测试夹具在创建临时目录后通过 `realpath` 取得规范路径，避免 Windows 用户目录短文件名导致测试输入不符合生产路径校验要求。
 
 使用 Fetch 请求的 HTTP 测试夹具通过 `test/fetch-safe-listen.mjs` 选择可访问的 loopback 端口，避免系统分配到 Fetch 禁用端口而随机报 `bad port`；这不会修改生产服务端口。
 

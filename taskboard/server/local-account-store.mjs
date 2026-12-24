@@ -314,7 +314,7 @@ export function createLocalAccountStore({ dataDirectory, environment = process.e
   /** Volcengine ASR config the edit packages read: what is saved, and whether a test passed. */
   async function volcState() {
     if (!volcEnvAvailable) return { available: false, configured: false };
-    let source = "";
+    let source;
     try { source = (await readSmallFile(volcEnvFile)) ?? ""; } catch { return { available: false, configured: false }; }
     const values = Object.fromEntries(source.replace(/\r\n/gu, "\n").split("\n")
       .map((line) => /^\s*([A-Z0-9_]+)\s*=(.*)$/u.exec(line)).filter(Boolean)
@@ -348,7 +348,7 @@ export function createLocalAccountStore({ dataDirectory, environment = process.e
     }
     const check = await verifyVolcAsr({ appId, accessToken, apiKey, resourceId, fetchImpl });
     if (!check.ok) return check;
-    let source = "";
+    let source;
     try { source = (await readSmallFile(volcEnvFile)) ?? ""; } catch (error) {
       throw new ApiError(409, "VOLC_ASR_ENV_INVALID", "本机 Auto-Cut 配置不是可管理的普通文件");
     }

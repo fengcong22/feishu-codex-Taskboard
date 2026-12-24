@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { FEISHU_WRITEBACK_LEASE_DURATION_MS } from "./feishu-delivery-store.mjs";
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;

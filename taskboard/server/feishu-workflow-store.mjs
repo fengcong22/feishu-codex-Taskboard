@@ -20,7 +20,6 @@ import {
   isStatusMetadataField,
   normalizeStage,
   normalizePhasedDraftBindings,
-  portablePhasedSubject,
   validatePhasedSubjectConfig,
 } from "./feishu-workflow-stages.mjs";
 
@@ -839,10 +838,6 @@ function rowBase(database, row) {
   };
 }
 
-function snapshotFor(row) {
-  return rowSubject(row);
-}
-
 function clone(value) {
   return value === undefined ? undefined : structuredClone(value);
 }
@@ -856,25 +851,6 @@ function uniqueMetadataOption(field, optionId) {
   const matches = (Array.isArray(field?.options) ? field.options : [])
     .filter((option) => option?.id === optionId);
   return matches.length === 1 ? matches[0] : null;
-}
-
-function missingMetadataField(fields, fieldId) {
-  const identifierValue = validIdentifier(fieldId);
-  return Boolean(
-    identifierValue
-    && !isPendingIdentifier(identifierValue)
-    && fields.filter((field) => metadataFieldId(field) === identifierValue).length === 0,
-  );
-}
-
-function missingMetadataOption(field, optionId) {
-  const identifierValue = validIdentifier(optionId);
-  return Boolean(
-    identifierValue
-    && !isPendingIdentifier(identifierValue)
-    && (Array.isArray(field?.options) ? field.options : [])
-      .filter((option) => option?.id === identifierValue).length === 0,
-  );
 }
 
 function metadataNameChanged(previousName, currentName, configuredName = null) {
@@ -1075,7 +1051,6 @@ function clearDeletedMetadataBindings(value, metadata, previousMetadata = null) 
     for (const stageId of STAGE_IDS) {
       for (const moment of ["onProcessing", "onUploaded"]) {
         delivery.writeback?.[stageId]?.[moment]?.forEach((assignment) => {
-          const field = uniqueMetadataField(fields, assignment.fieldId);
           if (fieldRequiresReselection(fields, previousFields, assignment.fieldId)) {
             assignment.fieldId = null;
             assignment.optionId = null;
@@ -1086,7 +1061,6 @@ function clearDeletedMetadataBindings(value, metadata, previousMetadata = null) 
       }
     }
     if (delivery.finalDirectoryTrigger) {
-      const field = uniqueMetadataField(fields, delivery.finalDirectoryTrigger.fieldId);
       if (fieldRequiresReselection(fields, previousFields, delivery.finalDirectoryTrigger.fieldId)) {
         delivery.finalDirectoryTrigger.fieldId = null;
         delivery.finalDirectoryTrigger.optionId = null;

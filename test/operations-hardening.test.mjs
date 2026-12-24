@@ -509,6 +509,7 @@ test("root operating contract distinguishes legacy and phased event lifecycles",
 test("root npm test enforces the bundled Taskboard quality gates", async () => {
   const packageJson = JSON.parse(await readFile(packageUrl, "utf8"));
   const command = packageJson.scripts?.test ?? "";
+  assert.match(command, /eslint \./);
   assert.match(command, /node --test/);
   assert.match(command, /npm --prefix taskboard run typecheck/);
   assert.match(command, /npm --prefix taskboard run build:web/);
@@ -524,6 +525,7 @@ test("root CI installs both workspaces and runs the stable complete gate", async
   assert.match(source, /npm ci --prefix taskboard/);
   assert.match(source, /^\s*run:\s*npm run test:ci\s*$/m);
   assert.deepEqual(command.split(/\s*&&\s*/), [
+    "eslint .",
     "node --test --test-concurrency=1",
     "npm --prefix taskboard run typecheck",
     "npm --prefix taskboard run build:web",

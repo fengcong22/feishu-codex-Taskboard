@@ -287,7 +287,6 @@ export function createVmApprovalStore({ file, now = Date.now } = {}) {
           database.exec(`DROP TABLE vm_approval_resources;
             ALTER TABLE vm_approval_resources_scoped RENAME TO vm_approval_resources;
             PRAGMA user_version = ${SCHEMA_VERSION};`);
-          version = SCHEMA_VERSION;
         } else if (version !== SCHEMA_VERSION) fail("VM_APPROVAL_STORE_INVALID");
       }
       const columns = database.prepare("PRAGMA table_info(vm_approval_jobs)").all();
