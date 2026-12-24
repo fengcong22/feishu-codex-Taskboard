@@ -67,6 +67,7 @@ async function verifyPackageRoot(root, label) {
     "app/dist/web/index.html",
     "app/inject/codex-taskboard.user.js",
     "app/node_modules/smol-toml/package.json",
+    "app/package.json",
     "app/scripts/codex-injector.mjs",
     "app/server/app.mjs",
     "app/server/index.mjs",

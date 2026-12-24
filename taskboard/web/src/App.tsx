@@ -5019,6 +5019,11 @@ export function App() {
           <div className="brand-row">
             <span className="brand-mark" aria-hidden="true"><LinearIcon name="project" /></span>
             <span>{text("任务面板", "Taskboard")}</span>
+            {taskboardMetadata?.version && (
+              <span className="brand-version" title={text("当前任务面板版本", "Current Taskboard version")}>
+                v{taskboardMetadata.version}
+              </span>
+            )}
           </div>
 
           <nav className="primary-nav" aria-label={text("视图", "Views")}>
@@ -6097,6 +6102,7 @@ export function App() {
       {localSettingsOpen && localSettingsAvailable && (
         <LocalSettingsDialog
           revision={localSettingsRevision}
+          version={taskboardMetadata?.version}
           onSettingsChange={applyAutomaticExecutionSettings}
           onClose={() => setLocalSettingsOpen(false)}
         />

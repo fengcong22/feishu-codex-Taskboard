@@ -589,6 +589,18 @@ describe("App project navigation", () => {
     expect((screen.getByRole("switch") as HTMLInputElement).checked).toBe(false);
   });
 
+  it("shows the running Taskboard version in the sidebar and local settings", async () => {
+    vi.mocked(api.getTaskboardMetadata).mockResolvedValue({
+      version: "1.2.3",
+      capabilities: { localAiChat: false, automaticExecution: false },
+    });
+    await renderFirstSubject();
+    expect(screen.getByText("v1.2.3")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Local settings" }));
+    await waitFor(() => expect((screen.getByRole("switch") as HTMLInputElement).disabled).toBe(false));
+    expect(screen.getByRole("dialog").textContent).toContain("1.2.3");
+  });
+
   it("does not expose machine settings in cloud mode", async () => {
     vi.mocked(api.getTaskboardMetadata).mockResolvedValue({ mode: "cloud", capabilities: { localAiChat: false } });
     await renderFirstSubject();

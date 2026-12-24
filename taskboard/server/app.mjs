@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { chmod, mkdir, open, readFile, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
@@ -95,6 +95,16 @@ import { createFeishuVmMp4Adapter } from "./vm-mp4-feishu-adapter.mjs";
 import { createFeishuApiContext } from "../../src/feishu-api.mjs";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function readPackageVersion() {
+  try {
+    const parsed = JSON.parse(readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+    const version = typeof parsed?.version === "string" ? parsed.version.trim() : "";
+    return version || "development";
+  } catch {
+    return "development";
+  }
+}
 const execFileAsync = promisify(execFile);
 const JSON_BODY_LIMIT = 1024 * 1024;
 const PROJECT_README_BODY_LIMIT = 3 * 1024 * 1024;
@@ -2620,6 +2630,7 @@ export async function scanDevelopmentContexts(
 
 export function resolveServerOptions(options = {}) {
   const environment = options.processEnv ?? process.env;
+  const defaultVersion = readPackageVersion();
   const configuredDataDirectory = options.dataDirectory ?? environment.CODEX_TASKBOARD_DATA_DIR;
   const dataDirectory = configuredDataDirectory
     ? path.resolve(configuredDataDirectory)
@@ -2668,7 +2679,7 @@ export function resolveServerOptions(options = {}) {
     instanceSecret,
     trustedOrigins: parseTrustedOrigins(environment[TRUSTED_ORIGINS_ENV]),
     version: String(
-      options.version ?? environment.CODEX_TASKBOARD_VERSION ?? "development",
+      options.version ?? environment.CODEX_TASKBOARD_VERSION ?? defaultVersion,
     ).trim(),
   };
 }
@@ -6981,6 +6992,7 @@ export function createTaskboardServer(options = {}) {
           throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "GET /api/meta does not accept query parameters");
         }
         return sendJson(response, 200, {
+          version: resolved.version,
           ...(configuredTrustedRequest ? {} : { manageTaskboardSkillPath: resolved.skillPath }),
           capabilities: {
             localAiChat: !configuredTrustedRequest

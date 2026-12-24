@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { access, chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import { createTaskboardServer, resolveServerOptions } from "../server/index.mjs";
 import { scanDevelopmentContexts } from "../server/app.mjs";
 import { listenTaskboardOnFetchSafePort } from "../../test/fetch-safe-listen.mjs";
+
+const packageVersion = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version;
 
 const runningApps = [];
 
@@ -114,6 +116,7 @@ test("health and the default local project are available", async () => {
   const metadata = await request(baseUrl, "/api/meta");
   assert.equal(metadata.response.status, 200);
   assert.deepEqual(metadata.body, {
+    version: packageVersion,
     manageTaskboardSkillPath: skillPath,
     capabilities: { localAiChat: true, automaticExecution: false, vmPmoInitial: false },
   });
@@ -627,6 +630,7 @@ test("trusted HTTPS origins do not inherit device-local capabilities from tunnel
   const metadata = await request(baseUrl, "/api/meta", trustedRequest);
   assert.equal(metadata.response.status, 200);
   assert.deepEqual(metadata.body, {
+    version: packageVersion,
     capabilities: { localAiChat: false, automaticExecution: false, vmPmoInitial: false },
     mode: "cloud",
     realtime: {
@@ -660,6 +664,7 @@ test("trusted HTTPS origins do not inherit device-local capabilities from tunnel
   const localMetadata = await request(baseUrl, "/api/meta");
   assert.equal(localMetadata.response.status, 200);
   assert.deepEqual(localMetadata.body, {
+    version: packageVersion,
     manageTaskboardSkillPath: skillPath,
     capabilities: { localAiChat: true, automaticExecution: false, vmPmoInitial: false },
     mode: "cloud",
@@ -751,6 +756,18 @@ test("trusted origin configuration rejects non-origin URLs", () => {
       /CODEX_TASKBOARD_TRUSTED_ORIGINS/,
     );
   }
+});
+
+test("server version defaults to package.json and can be overridden", () => {
+  assert.equal(resolveServerOptions({ processEnv: {} }).version, packageVersion);
+  assert.equal(
+    resolveServerOptions({ processEnv: { CODEX_TASKBOARD_VERSION: "9.9.9" } }).version,
+    "9.9.9",
+  );
+  assert.equal(
+    resolveServerOptions({ processEnv: { CODEX_TASKBOARD_VERSION: "9.9.9" }, version: "1.2.3" }).version,
+    "1.2.3",
+  );
 });
 
 test("project and task CRUD flow", async () => {
