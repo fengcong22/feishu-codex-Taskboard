@@ -7,11 +7,12 @@ import type { AutomaticExecutionSettings } from "../types";
 
 interface LocalSettingsDialogProps {
   revision: number;
+  version?: string;
   onSettingsChange: (settings: AutomaticExecutionSettings) => void;
   onClose: () => void;
 }
 
-export function LocalSettingsDialog({ revision, onSettingsChange, onClose }: LocalSettingsDialogProps) {
+export function LocalSettingsDialog({ revision, version, onSettingsChange, onClose }: LocalSettingsDialogProps) {
   const { text } = useTaskboardI18n();
   const [settings, setSettings] = useState<AutomaticExecutionSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -144,6 +145,7 @@ export function LocalSettingsDialog({ revision, onSettingsChange, onClose }: Loc
         }}
       >
         <h2 id="local-settings-title">{text("本机设置", "Local settings")}</h2>
+        {version && <p className="local-settings-version">{text("当前版本", "Current version")} <code>v{version}</code></p>}
         <label className="local-settings-switch-row">
           <span>{text("自动执行", "Automatic execution")}</span>
           <input

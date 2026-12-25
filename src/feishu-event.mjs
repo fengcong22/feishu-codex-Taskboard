@@ -126,7 +126,7 @@ function equalValue(left, right) {
 }
 
 function fingerprint(value) {
-  let serialized = "";
+  let serialized;
   try {
     serialized = JSON.stringify(value) ?? "";
   } catch {

@@ -8,12 +8,17 @@
   },
   "scripts": {
     "start": "node src/index.mjs",
-    "test": "node --test && npm --prefix taskboard run typecheck && npm --prefix taskboard run build:web && npm --prefix taskboard run test:components",
-    "test:ci": "node --test --test-concurrency=1 && npm --prefix taskboard run typecheck && npm --prefix taskboard run build:web && npm --prefix taskboard run test:components"
+    "test": "eslint . && node --test && npm --prefix taskboard run typecheck && npm --prefix taskboard run build:web && npm --prefix taskboard run test:components",
+    "test:ci": "eslint . && node --test --test-concurrency=1 && npm --prefix taskboard run typecheck && npm --prefix taskboard run build:web && npm --prefix taskboard run test:components"
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.36.0"
   },
   "description": "仅在本机运行的飞书多维表格到 Codex Taskboard 受控 Auto-Cut 工作流。",
-  "license": "ISC"
+  "license": "ISC",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
+  }
 }

@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { createInterface } from "node:readline";
@@ -34,6 +34,15 @@ import {
 
 const injectorPath = fileURLToPath(import.meta.url);
 const projectRoot = path.resolve(path.dirname(injectorPath), "..");
+function readPackageVersion() {
+  try {
+    const parsed = JSON.parse(readFileSync(path.join(projectRoot, "package.json"), "utf8"));
+    const version = typeof parsed?.version === "string" ? parsed.version.trim() : "";
+    return version || "development";
+  } catch {
+    return "development";
+  }
+}
 const defaultCodexDebuggingPort = 9229;
 const independentCodexProfilePath = process.env.CODEX_TASKBOARD_CODEX_PROFILE
   ? path.resolve(process.env.CODEX_TASKBOARD_CODEX_PROFILE)
@@ -72,7 +81,7 @@ const taskboardInstanceSecret = (
   process.env.CODEX_TASKBOARD_INSTANCE_SECRET?.trim() || randomBytes(32).toString("hex")
 );
 process.env.CODEX_TASKBOARD_INSTANCE_SECRET = taskboardInstanceSecret;
-const taskboardVersion = process.env.CODEX_TASKBOARD_VERSION?.trim() || "development";
+const taskboardVersion = process.env.CODEX_TASKBOARD_VERSION?.trim() || readPackageVersion();
 process.env.CODEX_TASKBOARD_VERSION = taskboardVersion;
 const taskboardOrigin = `http://127.0.0.1:${resolvePort()}`;
 const taskboardHealthUrl = `${taskboardOrigin}/health`;

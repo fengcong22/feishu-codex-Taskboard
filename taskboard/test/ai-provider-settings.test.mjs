@@ -177,7 +177,7 @@ test("the relay in use lists its models for the edit package without exposing th
   assert.deepEqual(await x.store.activeModels(), { ok: false, errorCode: "AI_PROVIDER_NONE_ACTIVE" });
   state = await x.store.create({ expectedVersion: state.version, name: "主用", baseUrl: "https://new.example/v1",
     wireApi: "responses", apiKey: "sk-new-secret-1234", model: "gpt-new" });
-  state = await x.store.activate(state.profiles[0].id, { expectedVersion: state.version });
+  await x.store.activate(state.profiles[0].id, { expectedVersion: state.version });
   const result = await x.store.activeModels();
   assert.deepEqual(result, { ok: true, models: ["claude-opus-5-5", "gpt-6-astra"], provider: "主用" });
   assert.deepEqual(seen, [["https://new.example/v1", "sk-new-secret-1234"]]);
@@ -192,7 +192,7 @@ test("an edit package can use a saved interface other than the one in use", asyn
   state = await x.store.create({ expectedVersion: state.version, name: "Claude", baseUrl: "https://r.example",
     wireApi: "responses", apiKey: "sk-claude-secret-1234", model: "claude-opus-5-5" });
   const gpt = state.profiles.find((p) => p.name === "GPT"), claude = state.profiles.find((p) => p.name === "Claude");
-  state = await x.store.activate(gpt.id, { expectedVersion: state.version });
+  await x.store.activate(gpt.id, { expectedVersion: state.version });
   const before = await x.config();
   assert.deepEqual(await x.store.activeModels(claude.id), { ok: true, models: ["claude-opus-5-5"], provider: "Claude" });
   assert.deepEqual(await x.store.relayForRun(claude.id),

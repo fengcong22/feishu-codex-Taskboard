@@ -32,6 +32,8 @@ test("the resident injector authenticates its launcher-managed Taskboard service
   assert.match(source, /it will be restarted automatically/);
   assert.match(source, /AbortSignal\.timeout\(1_500\)/);
   assert.match(source, /__CODEX_TASKBOARD_FRAME_CAPABILITY__/);
+  assert.match(source, /readPackageVersion\(\)/);
+  assert.match(source, /CODEX_TASKBOARD_VERSION\?\.trim\(\) \|\| readPackageVersion\(\)/);
   assert.match(runtimeSource, /request\.frameCapability/);
 });
 

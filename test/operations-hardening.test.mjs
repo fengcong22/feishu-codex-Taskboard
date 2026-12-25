@@ -20,35 +20,35 @@ const windowsSourceRunbookUrl = new URL(
   import.meta.url,
 );
 const reliabilitySpecUrl = new URL(
-  "../docs/superpowers/specs/2026-08-19-feishu-bridge-reliability-compensation-design.md",
+  "../docs/archive/superpowers/specs/2026-08-19-feishu-bridge-reliability-compensation-design.md",
   import.meta.url,
 );
 const autoCutWorkflowSpecUrl = new URL(
-  "../docs/superpowers/specs/2026-08-21-feishu-autocut-workflow-design.md",
+  "../docs/archive/superpowers/specs/2026-08-21-feishu-autocut-workflow-design.md",
   import.meta.url,
 );
 const operationsDesignUrl = new URL(
-  "../docs/superpowers/specs/2026-08-19-feishu-bridge-operations-design.md",
+  "../docs/archive/superpowers/specs/2026-08-19-feishu-bridge-operations-design.md",
   import.meta.url,
 );
 const lifecycleArchivePlanUrl = new URL(
-  "../docs/superpowers/plans/2026-08-20-feishu-task-lifecycle-archive.md",
+  "../docs/archive/superpowers/plans/2026-08-20-feishu-task-lifecycle-archive.md",
   import.meta.url,
 );
 const reliabilityPlanUrl = new URL(
-  "../docs/superpowers/plans/2026-08-19-feishu-bridge-reliability-compensation.md",
+  "../docs/archive/superpowers/plans/2026-08-19-feishu-bridge-reliability-compensation.md",
   import.meta.url,
 );
 const operationsHardeningPlanUrl = new URL(
-  "../docs/superpowers/plans/2026-08-19-feishu-bridge-operations-hardening.md",
+  "../docs/archive/superpowers/plans/2026-08-19-feishu-bridge-operations-hardening.md",
   import.meta.url,
 );
 const mvpPlanUrl = new URL(
-  "../docs/superpowers/plans/2026-08-12-feishu-codex-taskboard-mvp.md",
+  "../docs/archive/superpowers/plans/2026-08-12-feishu-codex-taskboard-mvp.md",
   import.meta.url,
 );
 const standaloneReleasePlanUrl = new URL(
-  "../taskboard/docs/superpowers/plans/2026-09-04-remote-integration-and-standalone-release.md",
+  "../taskboard/docs/archive/superpowers/plans/2026-09-04-remote-integration-and-standalone-release.md",
   import.meta.url,
 );
 const taskboardScreenshotUrl = new URL("../docs/assets/taskboard-kanban-demo.jpg", import.meta.url);
@@ -509,6 +509,7 @@ test("root operating contract distinguishes legacy and phased event lifecycles",
 test("root npm test enforces the bundled Taskboard quality gates", async () => {
   const packageJson = JSON.parse(await readFile(packageUrl, "utf8"));
   const command = packageJson.scripts?.test ?? "";
+  assert.match(command, /eslint \./);
   assert.match(command, /node --test/);
   assert.match(command, /npm --prefix taskboard run typecheck/);
   assert.match(command, /npm --prefix taskboard run build:web/);
@@ -524,6 +525,7 @@ test("root CI installs both workspaces and runs the stable complete gate", async
   assert.match(source, /npm ci --prefix taskboard/);
   assert.match(source, /^\s*run:\s*npm run test:ci\s*$/m);
   assert.deepEqual(command.split(/\s*&&\s*/), [
+    "eslint .",
     "node --test --test-concurrency=1",
     "npm --prefix taskboard run typecheck",
     "npm --prefix taskboard run build:web",

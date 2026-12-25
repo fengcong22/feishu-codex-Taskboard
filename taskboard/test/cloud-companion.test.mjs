@@ -647,6 +647,7 @@ test("configured server proxies business APIs without touching local rows and ad
   try {
     const metadata = await fetch(`${baseUrl}/api/meta`).then((response) => response.json());
     assert.deepEqual(metadata, {
+      version: JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")).version,
       capabilities: { localAiChat: true, automaticExecution: false, vmPmoInitial: false },
       mode: "cloud",
       realtime: {

@@ -49,6 +49,7 @@ export interface DevelopmentScan {
 }
 
 export interface TaskboardMetadata {
+  version?: string;
   manageTaskboardSkillPath?: string;
   capabilities?: TaskboardCapabilities;
   mode?: "local" | "cloud";

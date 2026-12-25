@@ -267,3 +267,20 @@ test("project association counts include same-project relations on either side w
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test("Jira project reports its jira source while regular projects keep their stored source", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "codex-taskboard-jira-source-"));
+  const database = new TaskboardDatabase(path.join(directory, "taskboard.sqlite"));
+  try {
+    database.ensureJiraProject("Jira Tasks");
+    database.createProject({ id: "temp-local-project", name: "Local", workspacePath: null });
+    assert.equal(database.getProject("jira-my-tasks").source, "jira");
+    assert.equal(database.getProject("temp-local-project").source, "local");
+    const listed = database.listProjects();
+    assert.equal(listed.find((project) => project.id === "jira-my-tasks").source, "jira");
+  } finally {
+    database.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -322,6 +322,18 @@ kbd {
   height: 16px;
 }
 
+.brand-version {
+  margin-left: auto;
+  padding: 1px 6px;
+  border: var(--border-hairline) solid var(--border);
+  border-radius: 999px;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .primary-nav,
 .project-nav {
   display: flex;
@@ -6608,6 +6620,8 @@ kbd {
 .local-settings-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .local-settings-help p { margin-top: 9px; line-height: 1.7; }
 .local-settings-dialog .local-settings-status { margin-top: 14px; }
+.local-settings-dialog .local-settings-version { margin: 4px 0 0; color: var(--text-tertiary); font-size: 12px; }
+.local-settings-dialog .local-settings-version code { font-variant-numeric: tabular-nums; }
 
 .vm-downloads-panel { margin-top: 20px; color: var(--text-primary); }
 .vm-downloads-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
