@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { createTaskboardServer } from "../server/index.mjs";
-import { manifestPackageOptions, normalizeManifestPackageOptions, normalizePackageOptions } from "../shared/feishu-package-options.mjs";
+import { manifestPackageOptions, normalizeManifestPackageOptions, normalizePackageOptions, strengthItemsFor, withStrengthItems } from "../shared/feishu-package-options.mjs";
 
 const SUBJECT = "bas_options:tbl_civics";
 const TARGET = "bas_options:tbl_politics";
@@ -29,7 +29,7 @@ async function fixture(t) {
   await Promise.all([mkdir(editWorkspace), mkdir(liteWorkspace), mkdir(zipSource)]);
   await writeFile(path.join(editWorkspace, "PACKAGE-MANIFEST.json"), JSON.stringify({
     embedded_runtime: { version: "0.1.0" },
-    interface: { workflowTemplate: { id: "document_edit_zip", version: 1 }, artifactKind: "edit_zip", zipOutput: { relativeDirectory: "output" } },
+    interface: { workflowTemplate: { id: "document_edit_zip", version: 1 }, artifactKind: "edit_zip", zipOutput: { relativeDirectory: "output" }, inputs: ["edit_strength_items"] },
   }));
   const synced = [];
   const record = (alias, workspacePath, extra = {}) => ({
@@ -64,7 +64,7 @@ async function fixture(t) {
   const profileRoute = (alias, subjectKey = SUBJECT) => `/api/local/feishu/subjects/${encodeURIComponent(subjectKey)}/package-workflow-drafts/${encodeURIComponent(alias)}`;
   const subjectRoute = (subjectKey = SUBJECT) => `/api/local/feishu/workflow/subjects/${encodeURIComponent(subjectKey)}`;
   return {
-    app, synced, request, profileRoute, subjectRoute,
+    app, synced, request, profileRoute, subjectRoute, directory,
     getSubject: async (subjectKey = SUBJECT) => (await request(subjectRoute(subjectKey))).body.subject,
     getProfile: async (alias, subjectKey = SUBJECT) => (await request(profileRoute(alias, subjectKey))).body,
     /** A complete, enable-ready profile for `alias` with the given extra config. */
@@ -135,6 +135,55 @@ test("the edit strength is optional in a subject and sent as 中剪 when unset",
   assert.throws(() => normalizePackageOptions({ ...OPTIONS, intensity: "精剪" }), { code: "UNKNOWN_FIELD" });
 });
 
+test("edit strength items: six switches, a level fills them in, older levels convert", () => {
+  const items = strengthItemsFor("精剪");
+  assert.deepEqual(Object.keys(items).sort(), ["disfluency", "noise", "pauseCompress", "pauseHold", "safeFillers", "suggestions"]);
+  assert.equal(items.suggestions, true);
+  assert.equal(strengthItemsFor("中剪").safeFillers, true);
+  assert.equal(strengthItemsFor("中剪").suggestions, false);
+  assert.equal(strengthItemsFor("轻剪").safeFillers, false);
+  assert.equal(strengthItemsFor("轻剪").disfluency, true);
+
+  // An older subject that only names a level gains the six switches when it is validated again.
+  const converted = normalizePackageOptions(withStrengthItems({ ...OPTIONS, strength: "精剪" }));
+  assert.deepEqual(converted.strengthItems, strengthItemsFor("精剪"));
+  assert.equal(Object.hasOwn(normalizePackageOptions(OPTIONS), "strengthItems"), false);
+  assert.equal(withStrengthItems({ ...OPTIONS }).strength, undefined);
+  assert.deepEqual(withStrengthItems({ ...OPTIONS, strength: "轻剪" }).strengthItems, strengthItemsFor("轻剪"));
+  // Explicit switches are kept as they are, even when they no longer match the level.
+  const custom = { ...strengthItemsFor("中剪"), pauseCompress: false };
+  assert.deepEqual(normalizePackageOptions({ ...OPTIONS, strength: "中剪", strengthItems: custom }).strengthItems, custom);
+  // The manifest carries them only when the subject has them.
+  assert.equal(Object.hasOwn(normalizePackageOptions({ ...OPTIONS, strength: "精剪" }), "strengthItems"), false);
+  assert.equal(Object.hasOwn(manifestPackageOptions(OPTIONS), "strength_items"), false);
+  assert.deepEqual(manifestPackageOptions({ ...OPTIONS, strengthItems: custom }).strength_items, custom);
+
+  for (const bad of [true, "x", { ...custom, noise: "yes" }]) {
+    assert.throws(() => normalizePackageOptions({ ...OPTIONS, strengthItems: bad }), { code: "INVALID_FIELD" });
+  }
+  // While drafting a switch left out is stored as null, not refused.
+  assert.equal(normalizePackageOptions({ ...OPTIONS, strengthItems: { pauseCompress: true } }).strengthItems.noise, null);
+  assert.throws(() => normalizePackageOptions({ ...OPTIONS, strengthItems: { ...custom, extra: true } }), { code: "UNKNOWN_FIELD" });
+  assert.throws(() => normalizePackageOptions({ ...OPTIONS, strengthItems: { ...custom, noise: "yes" } }), { code: "INVALID_FIELD" });
+  // While drafting a switch may be null; enabling demands all six.
+  const draftItems = { ...custom, pauseHold: null };
+  assert.equal(normalizePackageOptions({ ...OPTIONS, strengthItems: draftItems }).strengthItems.pauseHold, null);
+  assert.throws(() => normalizePackageOptions({ ...OPTIONS, strengthItems: draftItems }, { requireComplete: true }), { code: "PACKAGE_OPTIONS_REQUIRED" });
+  assert.deepEqual(normalizePackageOptions({ ...OPTIONS, strengthItems: custom }, { requireComplete: true }).strengthItems, custom);
+});
+
+test("package_options.strength_items is validated in a manifest", () => {
+  const manifest = { self_edit: true, default_sfx: true, bgm: false, preset: "civics-medium", strength: "中剪" };
+  const items = strengthItemsFor("中剪");
+  assert.deepEqual(normalizeManifestPackageOptions({ ...manifest, strength_items: items }).strength_items, items);
+  const custom = { ...items, pauseHold: false };
+  assert.deepEqual(normalizeManifestPackageOptions({ ...manifest, strength_items: custom }).strength_items, custom);
+  for (const bad of [true, "x", null, [], { ...items, pauseHold: null }, { ...items, noise: "yes" }]) {
+    assert.throws(() => normalizeManifestPackageOptions({ ...manifest, strength_items: bad }), { code: "INVALID_FIELD" });
+  }
+  assert.throws(() => normalizeManifestPackageOptions({ ...manifest, strength_items: { ...items, extra: true } }), { code: "UNKNOWN_FIELD" });
+});
+
 test("package_options.strength is validated in a manifest and stays optional", () => {
   const manifest = { self_edit: true, default_sfx: true, bgm: false, preset: "civics-medium" };
   for (const strength of ["轻剪", "中剪", "精剪"]) {
@@ -185,6 +234,37 @@ test("enabling a document_edit_zip subject requires every package option", async
   // Bridge receives the same validated options, and the active version freezes them.
   assert.deepEqual(f.synced.at(-1).subject.packageOptions, OPTIONS);
   assert.deepEqual(f.versions().at(-1).snapshot.packageOptions, OPTIONS);
+});
+
+test("strength items need the package to declare edit_strength_items", async (t) => {
+  const f = await fixture(t);
+  const items = strengthItemsFor("中剪");
+  // Declared by the package: the six switches save and enable, and older level-only options are
+  // converted to the six switches that level stands for.
+  const saved = await f.saveProfile(EDIT, { packageOptions: { ...OPTIONS, strength: "精剪", strengthItems: items } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.config.packageOptions.strengthItems, items);
+  const converted = await f.saveProfile(EDIT, { packageOptions: { ...OPTIONS, strength: "轻剪" } });
+  assert.equal(converted.status, 200, JSON.stringify(converted.body));
+  assert.deepEqual(converted.body.config.packageOptions.strengthItems, strengthItemsFor("轻剪"));
+  const enabled = await f.enableProfile(EDIT);
+  assert.equal(enabled.status, 200, JSON.stringify(enabled.body));
+  assert.deepEqual(enabled.body.subject.packageOptions.strengthItems, strengthItemsFor("轻剪"));
+
+  // A package that does not declare it refuses explicitly chosen switches.
+  await writeFile(path.join(f.directory, "autoedit", "PACKAGE-MANIFEST.json"), JSON.stringify({
+    embedded_runtime: { version: "0.1.0" },
+    interface: { workflowTemplate: { id: "document_edit_zip", version: 1 }, artifactKind: "edit_zip", zipOutput: { relativeDirectory: "output" } },
+  }));
+  const custom = { ...items, pauseCompress: false };
+  const refused = await f.saveProfile(EDIT, { packageOptions: { ...OPTIONS, strength: "中剪", strengthItems: custom } });
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.error.code, "STRENGTH_ITEMS_UNSUPPORTED");
+  // ...but an older subject converted from its level alone keeps its level and drops the derived switches.
+  const kept = await f.saveProfile(EDIT, { packageOptions: { ...OPTIONS, strength: "精剪" } });
+  assert.equal(kept.status, 200, JSON.stringify(kept.body));
+  assert.equal(Object.hasOwn(kept.body.config.packageOptions, "strengthItems"), false);
+  assert.equal(kept.body.config.packageOptions.strength, "精剪");
 });
 
 test("a Lite subject enables without package options and keeps none", async (t) => {

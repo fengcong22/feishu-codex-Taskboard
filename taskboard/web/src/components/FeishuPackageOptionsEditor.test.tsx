@@ -8,6 +8,7 @@ import {
   packageOptionsForSave,
   packageOptionsIncompleteReason,
   packageOptionsSaveError,
+  strengthItemsFor,
 } from "./FeishuPackageOptionsEditor";
 import type { FeishuFieldMetadata, FeishuPackageOptions } from "../types";
 
@@ -23,12 +24,14 @@ const FIELDS: FeishuFieldMetadata[] = [
 const COMPLETE = { selfEdit: true, defaultSfx: false, bgm: false, preset: "general-medium" } as const;
 const ON: FeishuPackageOptions = { ...EMPTY_PACKAGE_OPTIONS, screenCamera: true };
 
-function Harness({ initial = EMPTY_PACKAGE_OPTIONS, fields = FIELDS }: {
+function Harness({ initial = EMPTY_PACKAGE_OPTIONS, fields = FIELDS, strengthItemsSupported = false }: {
   initial?: FeishuPackageOptions;
   fields?: FeishuFieldMetadata[];
+  strengthItemsSupported?: boolean;
 }) {
   const [value, setValue] = useState<FeishuPackageOptions>(initial);
-  return <FeishuPackageOptionsEditor value={value} disabled={false} fields={fields} onChange={setValue} />;
+  return <FeishuPackageOptionsEditor value={value} disabled={false} fields={fields}
+    strengthItemsSupported={strengthItemsSupported} onChange={setValue} />;
 }
 
 describe("录屏 + 实拍模式开关", () => {
@@ -113,6 +116,41 @@ describe("剪辑强度", () => {
     expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, strength: "轻剪" }).strength).toBe("轻剪");
     expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, strength: null }).strength).toBe("中剪");
     expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, strength: undefined }).strength).toBe("中剪");
+  });
+});
+
+describe("剪辑强度分项", () => {
+  it("包不支持时只显示三档，不显示分项开关", () => {
+    render(<Harness />);
+    expect(screen.queryByRole("group", { name: "剪辑强度分项" })).toBeNull();
+  });
+
+  it("选一个档次自动填好六个开关，之后可以逐项改", () => {
+    render(<Harness initial={{ ...EMPTY_PACKAGE_OPTIONS, strength: "轻剪" }} strengthItemsSupported />);
+    expect(screen.getByRole("group", { name: "剪辑强度分项" })).toBeTruthy();
+    const checked = (label: RegExp) => (screen.getByLabelText(label) as HTMLInputElement).checked;
+    // 轻剪: 犹豫音和建议类只建议
+    expect(checked(/^犹豫音/)).toBe(false);
+    expect(checked(/^语气词/)).toBe(false);
+    expect(checked(/^压缩过长停顿/)).toBe(true);
+    expect(checked(/^自动补停顿/)).toBe(true);
+    fireEvent.change(screen.getByLabelText("剪辑强度"), { target: { value: "精剪" } });
+    expect(checked(/^犹豫音/)).toBe(true);
+    expect(checked(/^语气词/)).toBe(true);
+    // Adjusting one switch keeps the level and flips only that switch.
+    fireEvent.click(screen.getByLabelText(/^自动补停顿/));
+    expect((screen.getByLabelText(/^自动补停顿/) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText("剪辑强度") as HTMLSelectElement).value).toBe("精剪");
+    expect(checked(/^语气词/)).toBe(true);
+  });
+
+  it("保存时带上六项，旧配置按档位换算", () => {
+    const saved = packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, strength: "轻剪" });
+    expect(saved.strengthItems).toEqual(strengthItemsFor("轻剪"));
+    const custom = { pauseCompress: true, pauseHold: false, disfluency: true, noise: true, safeFillers: true, suggestions: true };
+    expect(packageOptionsForSave({ ...EMPTY_PACKAGE_OPTIONS, strength: "精剪", strengthItems: custom }).strengthItems).toEqual(custom);
+    expect(packageOptionsIncompleteReason({ ...EMPTY_PACKAGE_OPTIONS, selfEdit: true, defaultSfx: true, bgm: true,
+      strengthItems: { ...custom, noise: null } as never })).toBe("请选择完整的剪辑强度分项");
   });
 });
 

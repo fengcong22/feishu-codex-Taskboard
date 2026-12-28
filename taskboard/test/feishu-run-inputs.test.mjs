@@ -419,6 +419,17 @@ test("document_edit_zip run inputs hand the subject's package options to the man
     assert.equal(strongManifest.package_options.strength, "精剪");
     assert.equal(strong.manifestSha256, sourceManifestSha256(strongManifest, { workflowTemplate: EDIT_TEMPLATE }));
     assert.notEqual(strong.manifestSha256, result.manifestSha256);
+    // The six edit-strength switches are sent and hashed when the subject has them; an older
+    // level-only subject sends none and the package derives them from its strength.
+    request.subjectVersion.packageOptions = { ...PACKAGE_OPTIONS, strength: "精剪",
+      strengthItems: { pauseCompress: true, pauseHold: false, disfluency: true, noise: true, safeFillers: true, suggestions: true } };
+    const switched = await prepareFeishuRunInputs({ ...request, run: { ...request.run, runId: "run-switched" } });
+    const switchedManifest = JSON.parse(await readFile(switched.manifestPath, "utf8"));
+    assert.deepEqual(switchedManifest.package_options.strength_items,
+      { pauseCompress: true, pauseHold: false, disfluency: true, noise: true, safeFillers: true, suggestions: true });
+    assert.equal(switchedManifest.package_options.strength, "精剪");
+    assert.equal(switched.manifestSha256, sourceManifestSha256(switchedManifest, { workflowTemplate: EDIT_TEMPLATE }));
+    assert.notEqual(switched.manifestSha256, strong.manifestSha256);
   } finally {
     await rm(fixtureData.dataDirectory, { recursive: true, force: true });
     await rm(fixtureData.packageRoot, { recursive: true, force: true });

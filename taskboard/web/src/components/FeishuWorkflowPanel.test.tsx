@@ -2924,10 +2924,10 @@ describe("document_edit_zip package options", () => {
         statusField: source.statusField, documentField: source.documentField, namingField: source.namingField,
         stages: source.stages, delivery: null, ...(packageOptions ? { packageOptions } : {}) } };
   }
-  function setup(alias: string, packageOptions?: unknown) {
+  function setup(alias: string, packageOptions?: unknown, packages: FeishuPackageSummary[] = packageList) {
     const configured = { ...subject("options-subject", "道法"), preferredPackageAlias: alias };
     configured.packageRoute!.packageAlias = alias;
-    vi.mocked(listFeishuPackages).mockResolvedValue(packageList);
+    vi.mocked(listFeishuPackages).mockResolvedValue(packages);
     vi.mocked(getFeishuPackageWorkflowDraft).mockImplementation(async (key, requested) => profileFor(key, requested, 2,
       requested === alias ? packageOptions : undefined) as never);
     vi.mocked(saveFeishuPackageWorkflowDraft).mockImplementation(async (key, requested, revision, config) => ({ ...profileFor(key, requested, revision + 1), config }) as never);
@@ -2976,6 +2976,40 @@ describe("document_edit_zip package options", () => {
     });
     const enable = screen.getByRole("button", { name: "启用" }) as HTMLButtonElement;
     expect(enable.disabled).toBe(false);
+  });
+
+  it("shows the six strength switches only for a package that declares edit_strength_items, and saves them", async () => {
+    const declared = packageList.map((entry) => entry.alias === "auto-cut-autoedit"
+      ? { ...entry, identity: { displayName: entry.alias, pluginVersion: "0.1.0", runtimeVersion: "0.1.0", defaultPrompt: null,
+        alias: entry.alias, projectId: entry.alias, workflowTemplate: editTemplate, inputs: ["edit_strength_items"] } }
+      : entry) as FeishuPackageSummary[];
+    setup("auto-cut-autoedit", undefined, declared);
+    await screen.findByText("草稿版本 2");
+    const options = screen.getByRole("group", { name: "剪辑包选项" });
+    expect(within(options).getByRole("group", { name: "剪辑强度分项" })).toBeTruthy();
+    fireEvent.click(within(options).getByRole("radio", { name: "初稿自动剪辑：关" }));
+    fireEvent.click(within(options).getByRole("radio", { name: "音效需求：开" }));
+    fireEvent.click(within(options).getByRole("radio", { name: "BGM：关" }));
+    fireEvent.change(within(options).getByRole("combobox", { name: "剪辑强度" }), { target: { value: "轻剪" } });
+    // 轻剪 leaves 犹豫音 only suggested; turning it on by hand keeps the level and that switch.
+    fireEvent.click(within(options).getByLabelText(/^犹豫音/));
+    fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+    await screen.findByText("草稿版本 3");
+    expect(vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls[0][3]).toMatchObject({
+      packageOptions: { selfEdit: false, defaultSfx: true, bgm: false, strength: "轻剪",
+        strengthItems: { pauseCompress: true, pauseHold: true, disfluency: true, noise: true, safeFillers: true, suggestions: false } },
+    });
+    cleanup();
+    // Without the declaration the editor hides the switches and the saved options carry none.
+    setup("auto-cut-autoedit", { selfEdit: false, defaultSfx: true, bgm: false, preset: "general-medium", strength: "轻剪" });
+    await screen.findByText("草稿版本 2");
+    expect(screen.queryByRole("group", { name: "剪辑强度分项" })).toBeNull();
+    fireEvent.change(screen.getByRole("spinbutton", { name: "上传并发数" }), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存草稿" }));
+    await screen.findByText("草稿版本 3");
+    const saved = vi.mocked(saveFeishuPackageWorkflowDraft).mock.calls.at(-1)![3] as { packageOptions?: Record<string, unknown> };
+    expect(saved.packageOptions?.strength).toBe("轻剪");
+    expect(Object.hasOwn(saved.packageOptions ?? {}, "strengthItems")).toBe(false);
   });
 
   it("reopens saved options and never sends them for a Lite package", async () => {

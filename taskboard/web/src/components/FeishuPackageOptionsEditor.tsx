@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { checkSourceRoot, type SourceRootCheck } from "../api";
 import type {
-  FeishuFieldMetadata, FeishuPackageOptions, FeishuPackageStrength,
+  FeishuFieldMetadata, FeishuPackageOptions, FeishuPackageStrength, FeishuPackageStrengthItemKey,
+  FeishuPackageStrengthItems,
 } from "../types";
 
 /** Switches handed to auto-cut-autoedit (document_edit_zip) through the source manifest. */
@@ -33,6 +34,35 @@ export const PACKAGE_STRENGTHS: Array<{ id: FeishuPackageStrength; label: string
   { id: "精剪", label: "精剪", hint: "建议里的语气词、空话、复述也剪" },
 ];
 
+/** The six switchable parts of edit intensity; sent as `package_options.strength_items`. */
+export const PACKAGE_STRENGTH_ITEMS: Array<{ key: FeishuPackageStrengthItemKey; label: string; on: string; off: string }> = [
+  { key: "pauseCompress", label: "压缩过长停顿", on: "超过规范上限的停顿压到目标时长，提问后保留思考时间", off: "不压缩，原样保留" },
+  { key: "pauseHold", label: "自动补停顿", on: "在答问、思考、知识点、翻页处自动留出 2～3 秒", off: "不自动补充停顿" },
+  { key: "disfluency", label: "口吃与重录", on: "剪口吃、重说、多字重复、念课题", off: "不剪，只列进反馈表" },
+  { key: "noise", label: "杂音（咳嗽、清嗓）", on: "系统识别到就直接剪", off: "不剪，只列进反馈表" },
+  { key: "safeFillers", label: "犹豫音（呃、嗯、卡顿的“这个”）", on: "直接剪", off: "只建议，回复“都删”才执行" },
+  { key: "suggestions", label: "语气词、空话、复述、整段多余", on: "直接剪", off: "只建议，回复“都删”才执行" },
+];
+
+/** What each level stands for: picking a level fills the six switches in. */
+export const PACKAGE_STRENGTH_ITEM_DEFAULTS: Record<FeishuPackageStrength, FeishuPackageStrengthItems> = {
+  "轻剪": { pauseCompress: true, pauseHold: true, disfluency: true, noise: true, safeFillers: false, suggestions: false },
+  "中剪": { pauseCompress: true, pauseHold: true, disfluency: true, noise: true, safeFillers: true, suggestions: false },
+  "精剪": { pauseCompress: true, pauseHold: true, disfluency: true, noise: true, safeFillers: true, suggestions: true },
+};
+
+/** The six switches a level stands for. */
+export function strengthItemsFor(level: FeishuPackageStrength | null | undefined): FeishuPackageStrengthItems {
+  return { ...PACKAGE_STRENGTH_ITEM_DEFAULTS[level ?? "中剪"] };
+}
+
+/** The level whose defaults equal these switches, or null when adjusted by hand. */
+export function strengthLevelOf(items: FeishuPackageStrengthItems | null | undefined): FeishuPackageStrength | null {
+  if (!items) return null;
+  return (Object.keys(PACKAGE_STRENGTH_ITEM_DEFAULTS) as FeishuPackageStrength[])
+    .find((level) => PACKAGE_STRENGTH_ITEMS.every((item) => items[item.key] === PACKAGE_STRENGTH_ITEM_DEFAULTS[level][item.key])) ?? null;
+}
+
 export const EMPTY_PACKAGE_OPTIONS: FeishuPackageOptions = {
   selfEdit: null, defaultSfx: null, bgm: null, preset: null, strength: "中剪",
 };
@@ -61,6 +91,8 @@ export function packageOptionsForSave(options: FeishuPackageOptions): FeishuPack
     sourceRoots: roots.length ? roots : null,
     preset: options.preset ?? "general-medium",
     strength: options.strength ?? "中剪",
+    // An older subject that only names a level is converted to the six switches that level stands for.
+    strengthItems: options.strengthItems ?? strengthItemsFor(options.strength ?? "中剪"),
   };
 }
 
@@ -77,6 +109,9 @@ export function packageOptionsIncompleteReason(options: FeishuPackageOptions | n
   const value = options ?? EMPTY_PACKAGE_OPTIONS;
   const missing = SWITCHES.find((item) => value[item.key] === null);
   if (missing) return `请在剪辑包选项中选择「${missing.label}」开或关`;
+  if (value.strengthItems && PACKAGE_STRENGTH_ITEMS.some((item) => value.strengthItems![item.key] === null)) {
+    return "请选择完整的剪辑强度分项";
+  }
   if (value.screenCamera) {
     if (!value.sourceFolderField) return "录屏 + 实拍模式已打开，请选择素材文件夹命名字段";
     if (!(value.sourceRoots ?? []).some((root) => root.path.trim() !== "")) return "录屏 + 实拍模式已打开，请填写素材路径";
@@ -84,14 +119,21 @@ export function packageOptionsIncompleteReason(options: FeishuPackageOptions | n
   return null;
 }
 
-export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields = [] }: {
+export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields = [], strengthItemsSupported = false }: {
   value: FeishuPackageOptions | null;
   disabled: boolean;
   onChange: (value: FeishuPackageOptions) => void;
   /** The table's fields: one may hold a lesson's material folder. */
   fields?: FeishuFieldMetadata[];
+  /** The selected package declares the edit_strength_items input: show the six switches. */
+  strengthItemsSupported?: boolean;
 }) {
   const options = value ?? EMPTY_PACKAGE_OPTIONS;
+  const strength = options.strength ?? "中剪";
+  // An older subject that only names a level is shown as the six switches that level stands for.
+  const strengthItems = options.strengthItems ?? strengthItemsFor(strength);
+  const setStrengthItem = (key: FeishuPackageStrengthItemKey, enabled: boolean) =>
+    onChange({ ...options, strengthItems: { ...strengthItems, [key]: enabled }, strength: options.strength ?? "中剪" });
   const roots = options.sourceRoots ?? [];
   const configuredField = options.sourceFolderField ?? null;
   const setRoots = (next: Array<{ id: string; path: string }>) =>
@@ -120,12 +162,30 @@ export function FeishuPackageOptionsEditor({ value, disabled, onChange, fields =
         onChange={(event) => onChange({
           ...options,
           strength: event.target.value as FeishuPackageOptions["strength"],
+          // Picking a level fills the six switches in; they can still be adjusted below.
+          ...(strengthItemsSupported
+            ? { strengthItems: strengthItemsFor(event.target.value as FeishuPackageOptions["strength"]) }
+            : {}),
         })}
       >
         {PACKAGE_STRENGTHS.map((item) =>
           <option key={item.id} value={item.id}>{item.label}：{item.hint}</option>)}
       </select>
     </label>
+    {strengthItemsSupported && <div className="feishu-package-option" role="group" aria-label="剪辑强度分项">
+      <span className="feishu-package-option-label">剪辑强度分项</span>
+      <p className="feishu-execution-help">选一个档次会自动勾好下面几项，之后可以逐项改。{strengthLevelOf(options.strengthItems) === null
+        ? "当前是自定义组合。" : ""}</p>
+      {PACKAGE_STRENGTH_ITEMS.map((item) => <label key={item.key} className="feishu-package-option-choice">
+        <input
+          type="checkbox"
+          aria-label={`${item.label}：${item.on}`}
+          checked={strengthItems[item.key] === true}
+          onChange={(event) => setStrengthItem(item.key, event.target.checked)}
+        />
+        <span><strong>{item.label}</strong>：{strengthItems[item.key] === true ? item.on : item.off}</span>
+      </label>)}
+    </div>}
     <div className="feishu-package-option" role="radiogroup" aria-label="录屏 + 实拍模式">
       <span className="feishu-package-option-label">录屏 + 实拍模式</span>
       {([true, false] as const).map((enabled) => <label key={String(enabled)} className="feishu-package-option-choice">
