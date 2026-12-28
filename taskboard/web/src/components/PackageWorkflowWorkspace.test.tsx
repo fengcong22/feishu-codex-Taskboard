@@ -125,6 +125,7 @@ type MountActions = {
   onDeleteTask: (task: Task) => void;
   onRestoreTask?: (task: Task) => void;
   historicalTasks?: Task[];
+  boardTasks?: Task[];
 };
 
 function mount(actions: MountActions = { onArchiveTask: vi.fn(), onDeleteTask: vi.fn() }) {
@@ -134,7 +135,7 @@ function mount(actions: MountActions = { onArchiveTask: vi.fn(), onDeleteTask: v
         projectId="project"
         subjectKey={subjectKey}
         activePackageAlias="slicing"
-        tasks={tasks}
+        tasks={actions.boardTasks ?? tasks}
         refreshKey={0}
         presentations={{}}
         now={Date.now()}
@@ -375,6 +376,57 @@ it("explains a disabled package instead of letting a restore fail after the clic
   expect(screen.getByText(/该剪辑包当前未启用，恢复会被拒绝/)).toBeTruthy();
   fireEvent.click(restore);
   expect(onRestoreTask).not.toHaveBeenCalled();
+});
+
+it("lets a person delete a stuck archived task after confirmation is requested", async () => {
+  const archivedTask = {
+    id: "archived-task",
+    identifier: "VM-7",
+    title: "误归档的第七轮",
+    status: "todo",
+    archivedAt: "2026-11-18T02:00:00Z",
+    feishuOrigin: { source: "feishu-base", subjectKey, packageAlias: "slicing", recordId: "record-7" },
+    feishuPackageSnapshot: { workflowTemplate: template },
+  } as Task;
+  const onDeleteTask = vi.fn();
+  mount({
+    onArchiveTask: vi.fn(),
+    onDeleteTask,
+    onRestoreTask: vi.fn(),
+    historicalTasks: [archivedTask],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "已归档 (1)" }));
+  const del = await screen.findByRole("button", { name: "永久删除 VM-7" });
+  fireEvent.click(del);
+  expect(onDeleteTask).toHaveBeenCalledExactlyOnceWith(archivedTask);
+});
+
+it("lets a person delete an earlier round of the same record from the history list", async () => {
+  const current = {
+    ...tasks[0],
+    id: "vm-current",
+    identifier: "VM-9",
+    createdAt: "2026-10-20T00:00:00Z",
+    feishuOrigin: { ...tasks[0].feishuOrigin, recordId: "record-9" },
+  } as Task;
+  const earlier = {
+    ...tasks[0],
+    id: "vm-earlier",
+    identifier: "VM-8",
+    title: "上一轮成片",
+    createdAt: "2026-10-19T00:00:00Z",
+    feishuOrigin: { ...tasks[0].feishuOrigin, recordId: "record-9" },
+  } as Task;
+  const onDeleteTask = vi.fn();
+  mount({
+    onArchiveTask: vi.fn(),
+    onDeleteTask,
+    boardTasks: [current, earlier],
+  });
+  const toggle = await screen.findByRole("button", { name: /历史轮次/ });
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByRole("button", { name: "永久删除 VM-8" }));
+  expect(onDeleteTask).toHaveBeenCalledExactlyOnceWith(earlier);
 });
 
 it("lets bulk mode select every card in the needs-attention column at once", async () => {

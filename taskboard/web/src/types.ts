@@ -1446,6 +1446,8 @@ export interface VmOverviewDurations {
 
 export interface VmOverview {
   projectId: string | null;
+  /** The explicit project scope when the dashboard aggregates several subjects. */
+  projectIds?: string[] | null;
   generatedAt: string;
   slot: {
     activeCount: number | null;

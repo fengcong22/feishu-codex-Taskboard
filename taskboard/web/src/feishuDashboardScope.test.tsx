@@ -74,14 +74,31 @@ describe("packageDashboardProjectIds", () => {
         displayEnabled: false,
       }),
       subject("project-draft", {
-        activePackageAlias: "pkg-a",
         lifecycle: "draft",
+        configVersion: 2,
       }),
       subject("project-enabled", { activePackageAlias: "pkg-a" }),
     ];
 
     expect(new Set(packageDashboardProjectIds(subjects, current, "project-zh")))
       .toEqual(new Set(["project-zh", "project-enabled"]));
+  });
+
+  it("includes a subject edited as a draft while its active version still runs the package", () => {
+    const current = subject("project-zh", {
+      activePackageAlias: "pkg-a",
+      lifecycle: "draft",
+    });
+    const subjects = [
+      current,
+      subject("project-math", {
+        activePackageAlias: "pkg-a",
+        lifecycle: "draft",
+      }),
+    ];
+
+    expect(new Set(packageDashboardProjectIds(subjects, current, "project-zh")))
+      .toEqual(new Set(["project-zh", "project-math"]));
   });
 
   it("deduplicates project ids and keeps the selected project without a subject", () => {

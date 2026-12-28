@@ -29,6 +29,7 @@ import type {
 import { TaskCard } from "./TaskCard";
 import { PackageWorkflowControls } from "./PackageWorkflowControls";
 import { PackageWorkflowCardActions } from "./PackageWorkflowCardActions";
+import { DeleteIcon } from "./SemanticIcons";
 import { BulkSelectAll, BulkSelectOverlay, useBulkTaskSelection } from "./BulkTaskSelection";
 import {
   matchesTaskFilters as matchFilters,
@@ -563,6 +564,18 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
                         {text("恢复", "Restore")}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className="package-workflow-archived-delete"
+                      aria-label={text(
+                        `永久删除 ${task.externalKey ?? task.identifier}`,
+                        `Delete ${task.externalKey ?? task.identifier} permanently`,
+                      )}
+                      title={text("永久删除任务", "Delete task permanently")}
+                      onClick={() => props.onDeleteTask(task)}
+                    >
+                      <DeleteIcon color="currentColor" size={14} />
+                    </button>
                   </div>
                 ))}
               {showArchived && archived.total > archived.visible.length && (
@@ -589,13 +602,27 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
               </button>
               {showHistory &&
                 projection.history.map((item) => (
-                  <button
-                    key={item.task.id}
-                    type="button"
-                    onClick={() => props.onOpenTask(item.task)}
-                  >
-                    {item.task.identifier} · {item.task.title}
-                  </button>
+                  <div className="package-workflow-history-row" key={item.task.id}>
+                    <button
+                      type="button"
+                      className="package-workflow-history-open"
+                      onClick={() => props.onOpenTask(item.task)}
+                    >
+                      {item.task.identifier} · {item.task.title}
+                    </button>
+                    <button
+                      type="button"
+                      className="package-workflow-history-delete"
+                      aria-label={text(
+                        `永久删除 ${item.task.identifier}`,
+                        `Delete ${item.task.identifier} permanently`,
+                      )}
+                      title={text("永久删除任务", "Delete task permanently")}
+                      onClick={() => props.onDeleteTask(item.task)}
+                    >
+                      <DeleteIcon color="currentColor" size={14} />
+                    </button>
+                  </div>
                 ))}
             </div>
           )}

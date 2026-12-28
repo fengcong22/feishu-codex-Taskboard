@@ -16520,7 +16520,40 @@ body:has(.feishu-configuration-stack) .ai-chat-launcher {
   white-space: nowrap;
 }
 .package-workflow-archived-restore { flex: 0 0 auto; }
+.package-workflow-archived-delete {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+  color: var(--text-tertiary);
+}
+.package-workflow-archived-delete:hover { color: var(--danger, #b42318); border-color: currentColor; }
 .package-workflow-archived-note { margin: 2px 0 0; color: var(--text-tertiary); font-size: 11px; }
+
+/* Previous rounds of the same record: open one or permanently delete it. */
+.package-workflow-history-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  min-width: 0;
+}
+.package-workflow-history-open {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.package-workflow-history-delete {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+  color: var(--text-tertiary);
+}
+.package-workflow-history-delete:hover { color: var(--danger, #b42318); border-color: currentColor; }
 
 /* Bulk selection: archive / restore / delete many cards at once. */
 .bulk-selection-toggle {

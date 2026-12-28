@@ -234,6 +234,23 @@ function completedVmTask() {
   return completed;
 }
 
+function mockSlicingBoard(subjectKey = FIRST_SUBJECT.subjectKey) {
+  const template = { id: "vm_pmo_review_video", version: 1 } as const;
+  const empty = {
+    settings: {
+      subjectKey, packageAlias: "slicing", workflowTemplate: template, revision: 1,
+      activeViewId: "all", defaultViewId: "all", stageDisplays: [],
+      views: [{ id: "all", name: "All stages", isSystem: true, stageIds: ["needs_attention"] }],
+    },
+    status: { subjectKey, packageAlias: "slicing", tasks: [] },
+  };
+  vi.mocked(api.listFeishuPackages).mockResolvedValue([
+    { alias: "slicing", name: "Auto-cut-slicing", state: "enabled", workflowTemplate: template },
+  ] as Awaited<ReturnType<typeof api.listFeishuPackages>>);
+  const board = empty as unknown as Awaited<ReturnType<typeof api.getPackageWorkflowBoard>>;
+  vi.mocked(api.getPackageWorkflowBoard).mockResolvedValue(board);
+}
+
 function vmOverview(): Awaited<ReturnType<typeof api.getVmOverview>> {
   return {
     projectId: FIRST_SUBJECT.projectId, generatedAt: NOW,
@@ -670,6 +687,99 @@ describe("App project navigation", () => {
 
     expect(await screen.findByText("Pipeline funnel")).toBeTruthy();
     expect(screen.queryByText("Active conversations")).toBeNull();
+  });
+
+  it("aggregates every subject of the slicing package on one VM dashboard and opens their cards", async () => {
+    const template = { id: "vm_pmo_review_video", version: 1 } as const;
+    const first = {
+      ...FIRST_TASK,
+      feishuOrigin: { ...FIRST_TASK.feishuOrigin!, packageAlias: "slicing" },
+      feishuPackageSnapshot: { workflowTemplate: template },
+    } as Task;
+    const second = {
+      ...SECOND_TASK,
+      feishuOrigin: { ...SECOND_TASK.feishuOrigin!, packageAlias: "slicing" },
+      feishuPackageSnapshot: { workflowTemplate: template },
+    } as Task;
+    vi.mocked(api.listTasks).mockImplementation(async (projectId) => (
+      [first, second].filter((entry) => entry.projectId === projectId)
+    ));
+    vi.mocked(api.getVmOverview).mockResolvedValue({
+      ...vmOverview(),
+      projectId: null,
+      projectIds: [FIRST_SUBJECT.projectId, SECOND_SUBJECT.projectId],
+      attention: [{
+        taskId: second.id, projectId: second.projectId, title: second.title, subjectKey: SECOND_SUBJECT.subjectKey,
+        packageAlias: "slicing", baseToken: SECOND_SUBJECT.baseToken, tableId: SECOND_SUBJECT.tableId,
+        recordId: "record-second", stage: "initial", reviewRound: 0, taskStatus: "todo", archived: false,
+        createdAt: NOW, runId: "run-second", state: "blocked", column: "needs_attention",
+        errorCode: "WORD_ALIGNMENT_UNRESOLVED", reasonCode: "WORD_ALIGNMENT_UNRESOLVED",
+        approvalStatus: "ready", waitingForSlot: false, planAttempt: 1, retried: false,
+        plannedAt: null, runnerStartedAt: null, completedAt: null, updatedAt: NOW, delivered: false,
+        deliveredAt: null, writeback: { processing: null, completed: null }, archive: null,
+        materialSource: null, stuckMs: 3_600_000,
+      }],
+    });
+    mockSlicingBoard();
+    await renderFirstSubject();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+
+    expect(await screen.findByText("Pipeline funnel")).toBeTruthy();
+    await waitFor(() => expect(api.getVmOverview).toHaveBeenCalledWith(
+      [FIRST_SUBJECT.projectId, SECOND_SUBJECT.projectId],
+      expect.anything(),
+    ));
+    // The row names its subject, and another subject's card can be opened from here.
+    const row = await screen.findByText("Second subject · Word alignment unresolved");
+    fireEvent.click(row);
+    expect(await screen.findByRole("region", { name: `${second.identifier} issue details` })).toBeTruthy();
+
+    // The detail belongs to the other subject, so Escape returns to the shared dashboard.
+    const details = screen.getByRole("region", { name: `${second.identifier} issue details` });
+    fireEvent.keyDown(details, { key: "Escape" });
+    expect(await screen.findByText("Pipeline funnel")).toBeTruthy();
+  });
+
+  it("deletes a stuck VM row from the aggregated dashboard after confirmation", async () => {
+    const template = { id: "vm_pmo_review_video", version: 1 } as const;
+    const second = {
+      ...SECOND_TASK,
+      feishuOrigin: { ...SECOND_TASK.feishuOrigin!, packageAlias: "slicing" },
+      feishuPackageSnapshot: { workflowTemplate: template },
+    } as Task;
+    vi.mocked(api.listTasks).mockImplementation(async (projectId) => (
+      projectId === second.projectId ? [second] : []
+    ));
+    vi.mocked(api.getVmOverview).mockResolvedValue({
+      ...vmOverview(),
+      projectId: null,
+      projectIds: [FIRST_SUBJECT.projectId, SECOND_SUBJECT.projectId],
+      attention: [{
+        taskId: second.id, projectId: second.projectId, title: second.title, subjectKey: SECOND_SUBJECT.subjectKey,
+        packageAlias: "slicing", baseToken: SECOND_SUBJECT.baseToken, tableId: SECOND_SUBJECT.tableId,
+        recordId: "record-second", stage: "initial", reviewRound: 0, taskStatus: "todo", archived: false,
+        createdAt: NOW, runId: "run-second", state: "blocked", column: "needs_attention",
+        errorCode: "WORD_ALIGNMENT_UNRESOLVED", reasonCode: "WORD_ALIGNMENT_UNRESOLVED",
+        approvalStatus: "ready", waitingForSlot: false, planAttempt: 1, retried: false,
+        plannedAt: null, runnerStartedAt: null, completedAt: null, updatedAt: NOW, delivered: false,
+        deliveredAt: null, writeback: { processing: null, completed: null }, archive: null,
+        materialSource: null, stuckMs: 3_600_000,
+      }],
+    });
+    const archived = { ...second, archivedAt: NOW, version: 2 };
+    vi.mocked(api.archiveTask).mockResolvedValue(archived);
+    vi.mocked(api.deleteArchivedTask).mockResolvedValue(undefined);
+    mockSlicingBoard();
+    await renderFirstSubject();
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: `Delete ${second.title} permanently` }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(api.archiveTask).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete permanently" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.archiveTask).toHaveBeenCalledExactlyOnceWith(second);
+    expect(api.deleteArchivedTask).toHaveBeenCalledExactlyOnceWith(archived);
   });
 
   it("keeps task cards when the current sidebar subject is clicked repeatedly", async () => {

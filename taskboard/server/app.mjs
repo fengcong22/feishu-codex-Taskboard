@@ -6328,15 +6328,31 @@ export function createTaskboardServer(options = {}) {
       if (pathname === "/api/local/feishu/vm-overview") {
         if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
         const params = [...url.searchParams.keys()];
-        if (params.some(key => key !== "projectId") || url.searchParams.getAll("projectId").length > 1) {
+        if (params.some(key => key !== "projectId" && key !== "projectIds")
+          || url.searchParams.getAll("projectId").length > 1
+          || url.searchParams.getAll("projectIds").length > 1) {
           throw new ApiError(400, "UNKNOWN_QUERY_PARAMETER", "Unsupported VM overview query parameter");
         }
         const requested = url.searchParams.get("projectId");
-        if (requested !== null && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/u.test(requested)) {
+        const requestedList = url.searchParams.get("projectIds");
+        const projectIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/u;
+        if (requested !== null && requestedList !== null) {
+          throw new ApiError(400, "INVALID_QUERY_PARAMETER", "VM overview accepts projectId or projectIds, not both");
+        }
+        if (requested !== null && !projectIdPattern.test(requested)) {
           throw new ApiError(400, "INVALID_QUERY_PARAMETER", "VM overview projectId is invalid");
         }
+        let projectIds = null;
+        if (requestedList !== null) {
+          projectIds = requestedList.split(",");
+          if (projectIds.length === 0 || projectIds.length > 256
+            || projectIds.some(value => !projectIdPattern.test(value))
+            || new Set(projectIds).size !== projectIds.length) {
+            throw new ApiError(400, "INVALID_QUERY_PARAMETER", "VM overview projectIds is invalid");
+          }
+        }
         return sendJson(response, 200, {
-          ...readVmOverview({ database, scheduler: resourceScheduler, projectId: requested }),
+          ...readVmOverview({ database, scheduler: resourceScheduler, projectId: requested, projectIds }),
           linkHealth: linkHealth.snapshot(),
         });
       }

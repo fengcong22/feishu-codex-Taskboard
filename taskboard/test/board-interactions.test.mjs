@@ -35,7 +35,7 @@ test("dragging previews the insertion rank before committing it", () => {
   assert.match(appSource, /beforeTaskId: string \| null = null/);
   assert.match(appSource, /\(previousTask\.sortOrder \+ nextTask\.sortOrder\) \/ 2/);
   assert.match(appSource, /currentOrder\.every\(\(candidate, index\) => candidate\.id === desiredOrder\[index\]\.id\)/);
-  assert.match(appSource, /setTasks\(\(current\) => sortTasks\(current\.map/);
+  assert.match(appSource, /(?:setTasks|mapTasksEverywhere)\(\(current\) => sortTasks\(current\.map/);
   assert.match(appSource, /setSettlingTaskId\(task\.id\)/);
   assert.match(styles, /\.task-card\.is-settling \{[\s\S]*?task-card-settle 200ms/);
 });
