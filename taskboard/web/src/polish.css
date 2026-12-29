@@ -1,0 +1,700 @@
+/*
+ * Visual polish layer.
+ *
+ * Loaded after styles.css and scoped to the workspace shell and issue board,
+ * so the long-tail feature views keep their own styling. Everything here is
+ * presentation only: no layout geometry that JS measures, no behaviour.
+ *
+ * Direction: a quiet, high-craft "paper" interface, built on one spacing
+ * rhythm (4/8/12/16), a restrained type scale and a single accent. Columns are
+ * flat lanes on the page with hairline separators instead of tinted slabs;
+ * the colour of each stage lives in its icon and label only.
+ */
+
+:root {
+  /* Spacing rhythm */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Radii: one small, one medium, one pill */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Type scale */
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Stage accents: calm, desaturated hues for icon/label colour only */
+  --stage-todo: #8b6fd6;
+  --stage-queued: #b0832b;
+  --stage-progress: #2f8f6b;
+  --stage-review: #3a73c9;
+  --stage-blocked: #c7554f;
+  --stage-done: #5b6bd0;
+}
+
+:root[data-theme="dark"] {
+  --stage-todo: #a48ae8;
+  --stage-queued: #d0a24a;
+  --stage-progress: #4dab84;
+  --stage-review: #6a9ee6;
+  --stage-blocked: #e07872;
+  --stage-done: #7d8ce0;
+}
+
+/* ---------- Shell: sidebar ---------- */
+
+.taskboard-sidebar {
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  background: var(--sidebar-bg);
+  border-right: var(--border-hairline) solid var(--border);
+}
+
+.brand-row {
+  height: 36px;
+  padding: 0 var(--space-2);
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.brand-version {
+  padding: 2px 7px;
+  border-color: transparent;
+  background: var(--surface-muted);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+.nav-label,
+.feishu-base-nav-header {
+  padding: 0 var(--space-2) 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.primary-nav {
+  margin-top: var(--space-4);
+  gap: 2px;
+}
+
+.nav-item {
+  min-height: 32px;
+  gap: 9px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nav-item:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.nav-item.active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.nav-item.active .nav-glyph {
+  color: var(--accent);
+}
+
+.nav-glyph {
+  width: 16px;
+  height: 16px;
+}
+
+.nav-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.nav-item.active .nav-count {
+  background: var(--surface);
+  color: var(--text-primary);
+}
+
+/* Feishu subject tree: give names room, quiet down the status badges */
+
+.feishu-base-nav {
+  margin-top: var(--space-4);
+}
+
+.feishu-base-nav-header {
+  flex-basis: 26px;
+}
+
+.feishu-base-nav-tree {
+  padding-right: 2px;
+}
+
+.feishu-base-nav-group + .feishu-base-nav-group {
+  margin-top: 2px;
+}
+
+.feishu-base-nav-row,
+.feishu-subject-nav-item,
+.feishu-subject-nav-empty {
+  height: 30px;
+  border-radius: var(--radius-sm);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.feishu-base-nav-row {
+  gap: 7px;
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.feishu-base-nav-row:hover,
+.feishu-subject-nav-item:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* The subscription label competes with the name for width when it reads
+   "事件已订阅". Keep the pill only for non-healthy states; a healthy
+   subscription collapses to a dot beside the count. The full state stays
+   available via the title attribute for hover/assistive tech. */
+.feishu-base-subscription {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
+  height: 14px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-tertiary);
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.feishu-base-subscription[data-state="ready"][data-subscribed="true"] {
+  width: 5px;
+  height: 5px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--success);
+  color: transparent;
+  font-size: 0;
+  line-height: 0;
+}
+
+.feishu-base-subscription[data-state="failed"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.feishu-subject-nav-item {
+  gap: 7px;
+  padding: 0 var(--space-2) 0 26px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.feishu-subject-nav-item.active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.feishu-subject-nav-branch {
+  width: 6px;
+  height: 6px;
+  flex-basis: 6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text-quaternary);
+}
+
+.feishu-subject-nav-item.active .feishu-subject-nav-branch {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.nav-footer {
+  padding-top: var(--space-2);
+  border-top: var(--border-hairline) solid var(--border);
+}
+
+.connection {
+  padding: 5px var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.theme-toggle {
+  min-height: 30px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.theme-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* ---------- Shell: header and view tabs ---------- */
+
+.workspace-header {
+  flex-basis: 52px;
+  height: 52px;
+  padding-right: var(--space-4);
+  padding-left: calc(var(--space-4) + var(--codex-titlebar-left-inset, 0px));
+  border-bottom: var(--border-hairline) solid var(--border);
+}
+
+.header-project-button {
+  height: 32px;
+  padding: 0 var(--space-2);
+  gap: 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+  transition: background-color 120ms ease;
+}
+
+.header-project-button:hover {
+  background: var(--surface-hover);
+}
+
+.header-actions {
+  gap: var(--space-2);
+}
+
+.header-actions button {
+  height: 30px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+
+.board-toolbar {
+  flex-basis: 52px;
+  height: 52px;
+  padding: 0 var(--space-4);
+  gap: var(--space-2);
+}
+
+.view-tabs {
+  height: 34px;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.view-tab {
+  height: 28px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.view-tab:first-child,
+.view-tab:nth-child(2) {
+  padding-inline: var(--space-4);
+}
+
+.view-tab:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.view-tab.active,
+.view-tab.active:hover {
+  border: 0;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--border);
+  color: var(--text-primary);
+  font-weight: 600;
+  filter: none;
+}
+
+:root[data-theme="dark"] .view-tab.active,
+:root[data-theme="dark"] .view-tab.active:hover {
+  background: var(--surface-active);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.toolbar-tools {
+  gap: var(--space-1);
+}
+
+.search-field,
+.task-filter-trigger,
+.other-tasks-trigger {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+}
+
+.search-field:focus-within,
+.search-field.has-value {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.search-field input {
+  font-size: var(--text-sm);
+}
+
+/* ---------- Issue board: lanes, headers, cards ---------- */
+
+.issue-board-layout {
+  padding: 0 var(--space-4);
+  background: var(--bg);
+}
+
+.board {
+  gap: var(--space-4);
+}
+
+.board-column {
+  border-radius: var(--radius-lg);
+  background: transparent;
+  /* An empty lane shrinks to its message instead of stretching a slab
+     down the full height of the board. */
+  align-self: start;
+  max-height: 100%;
+}
+
+/* Lanes are flat: a hairline rule separates the header from the list,
+   and the column's colour is carried by its icon and label only.
+   The header stays opaque so cards scrolling underneath don't show through. */
+.column-header {
+  flex: 0 0 44px;
+  height: 44px;
+  margin-bottom: var(--space-2);
+  padding: 0 0 var(--space-1);
+  border-radius: 0;
+  border-bottom: var(--border-hairline) solid var(--border);
+  background: var(--bg) !important;
+  color: var(--text-primary) !important;
+}
+
+.board-column .column-header {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.column-heading {
+  gap: var(--space-2);
+}
+
+.column-heading h2 {
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 20px;
+}
+
+.status-icon,
+.status-icon svg,
+.status-icon .taskboard-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.board-column.status-backlog .status-icon { color: var(--text-tertiary); }
+.board-column.status-todo .status-icon { color: var(--stage-todo); }
+.board-column.status-queued .status-icon { color: var(--stage-queued); }
+.board-column.status-in_progress .status-icon { color: var(--stage-progress); }
+.board-column.status-in_review .status-icon { color: var(--stage-review); }
+.board-column.status-blocked .status-icon { color: var(--stage-blocked); }
+.board-column.status-done .status-icon { color: var(--stage-done); }
+.board-column.status-canceled .status-icon { color: var(--text-tertiary); }
+
+.task-count {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Drop the chevron "flow arrows" between columns: the lanes already read
+   left to right, and the glyph sat awkwardly against the tinted headers. */
+.board-column:not(:first-child) .column-header::before {
+  display: none;
+}
+
+.column-actions .icon-button {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.column-actions .icon-button:hover {
+  background: var(--surface-muted);
+  color: var(--text-primary);
+}
+
+.column-list {
+  gap: var(--space-2);
+  padding: var(--space-2) 0 var(--space-4);
+  border-radius: 0;
+  background: transparent;
+}
+
+/* Empty lanes get a quiet dashed well instead of a full-height grey slab */
+.column-empty {
+  flex: 0 0 auto;
+  align-self: stretch;
+  min-height: 72px;
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+body .task-card {
+  min-height: 72px;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border-hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 160ms var(--ease-out),
+    opacity 140ms ease;
+}
+
+body .task-card:hover,
+body .task-card.is-context-open {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+body .task-card h3 {
+  font-size: var(--text-md);
+  font-weight: 550;
+  line-height: 19px;
+  letter-spacing: -0.005em;
+}
+
+body .task-card .task-identifier,
+body .task-card .card-reference {
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+body .task-card .card-properties {
+  height: 22px;
+  gap: 5px;
+}
+
+body .task-card .project-chip,
+body .task-card .priority-chip {
+  height: 22px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+body .task-card .project-chip > svg {
+  width: 11px;
+  height: 11px;
+  opacity: 0.7;
+}
+
+/* ---------- Unified workflow board: same flat lane language ---------- */
+
+.unified-workflow-board {
+  background: var(--bg);
+}
+
+.unified-workflow-board-scroll {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.unified-workflow-board-grid {
+  gap: var(--space-4);
+}
+
+.unified-workflow-column {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  align-self: start;
+  max-height: 100%;
+}
+
+.unified-workflow-column--upload {
+  background: transparent;
+}
+
+.unified-workflow-column-header {
+  flex: 0 0 44px;
+  padding: 0 0 var(--space-1);
+  border-bottom: var(--border-hairline) solid var(--border);
+  background: var(--bg);
+}
+
+.unified-workflow-column-heading {
+  gap: var(--space-2);
+}
+
+.unified-workflow-column-heading h2 {
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 20px;
+}
+
+.unified-workflow-column-description {
+  margin-left: 24px;
+  font-size: var(--text-xs);
+  line-height: 14px;
+}
+
+.unified-workflow-column-icon,
+.unified-workflow-column-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.unified-workflow-column-task-count,
+.unified-workflow-column-zip-count {
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.unified-workflow-column-list {
+  gap: var(--space-2);
+  padding: var(--space-2) 0 var(--space-4);
+}
+
+.unified-workflow-board[data-layout-density="compact"] .unified-workflow-column-list {
+  padding: var(--space-2) 0 var(--space-4);
+}
+
+.unified-workflow-column-empty {
+  flex: 0 0 auto;
+  min-height: 72px;
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+/* ---------- VM board: same lane language, evidence-driven (no card drag) ---------- */
+
+.unified-workflow-column-icon.status-icon-queued {
+  color: var(--stage-queued);
+}
+
+/* The board and its columns pan by dragging like the ZIP board, but cards
+   cannot be dragged between columns, so they keep a plain cursor. */
+.unified-workflow-board--vm .task-card,
+.unified-workflow-board--vm .task-card:active {
+  cursor: default;
+}
+
+.unified-workflow-board--vm .package-workflow-card-evidence {
+  gap: 2px;
+  padding: 2px 2px 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 15px;
+}
+
+.unified-workflow-board--vm .package-workflow-card-evidence code {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.package-workflow-hidden-summary {
+  margin: var(--space-2) var(--space-4) 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.package-workflow-history {
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--border-hairline) solid var(--border);
+}
+
+.package-workflow-history > button[aria-expanded] {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 550;
+}
+
+.package-workflow-history > button[aria-expanded]:hover {
+  color: var(--text-primary);
+}
+
+/* ---------- Reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-item,
+  .theme-toggle,
+  .view-tab,
+  .task-card,
+  .column-actions .icon-button {
+    transition: none;
+  }
+}

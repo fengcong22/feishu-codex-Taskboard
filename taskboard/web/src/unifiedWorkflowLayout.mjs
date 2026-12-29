@@ -1,6 +1,7 @@
 import {
   UNIFIED_WORKFLOW_STAGES,
 } from "../../shared/unified-workflow-stages.mjs";
+import { VM_PACKAGE_COLUMNS } from "./packageWorkflowBoard.mjs";
 
 export const UNIFIED_WORKFLOW_LAYOUT_STORAGE_KEY_PREFIX = "taskboard.unified-board.layout.v1:";
 export const UNIFIED_WORKFLOW_ZIP_EXPANSION_KEY_PREFIX = "zip:";
@@ -13,7 +14,10 @@ const COLUMN_WIDTH_PRESETS = Object.freeze({
 });
 const COLUMN_WIDTH_PRESET_IDS = new Set(Object.keys(COLUMN_WIDTH_PRESETS));
 const CARD_DENSITIES = new Set(["compact", "comfortable"]);
-const STAGE_IDS = new Set(UNIFIED_WORKFLOW_STAGES);
+const STAGE_IDS = new Set([
+  ...UNIFIED_WORKFLOW_STAGES,
+  ...VM_PACKAGE_COLUMNS.map((column) => column.id),
+]);
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f-\u009f]/u;
 
 /** @typedef {"narrow" | "standard" | "wide"} UnifiedColumnWidthPreset */

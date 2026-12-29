@@ -1,9 +1,12 @@
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import {
@@ -30,23 +33,24 @@ import { TaskCard } from "./TaskCard";
 import { PackageWorkflowControls } from "./PackageWorkflowControls";
 import { PackageWorkflowCardActions } from "./PackageWorkflowCardActions";
 import { DeleteIcon } from "./SemanticIcons";
-import { BulkSelectAll, BulkSelectOverlay, useBulkTaskSelection } from "./BulkTaskSelection";
+import { LinearIcon, type LinearIconName } from "./LinearIcon";
+import { BulkSelectAll } from "./BulkTaskSelection";
 import {
+  EMPTY_TASK_FILTERS,
   matchesTaskFilters as matchFilters,
   matchesTaskSearch,
+  taskFilterCount,
   type TaskFilters,
 } from "../taskFilters";
 // @ts-expect-error Pure projection is covered by node:test.
-import { packageBoardChoices, projectVmPackageBoard, scopedPackageTasks, VM_PACKAGE_COLUMNS } from "../packageWorkflowBoard.mjs";
-// @ts-expect-error Pure projection is covered by node:test.
-import { archivedPackageTasks } from "../archivedPackageTasks.mjs";
+import { packageBoardChoices, projectVmPackageBoard, scopedPackageTasks, VM_PACKAGE_COLUMN_META, VM_PACKAGE_COLUMNS } from "../packageWorkflowBoard.mjs";
+// @ts-expect-error Pure layout helpers are covered by node:test.
+import { columnWidthPx, normalizeUnifiedWorkflowLayout, readUnifiedWorkflowLayout, resetUnifiedWorkflowLayout, writeUnifiedWorkflowLayout } from "../unifiedWorkflowLayout.mjs";
 
 type Choice = {
   alias: string;
   name: string;
   historical: boolean;
-  /** Only an enabled package can take a restored task back. */
-  enabled?: boolean;
   workflowTemplate: { id: string; version: number } | null;
 };
 type Item = {
@@ -81,7 +85,6 @@ type Props = {
   onCreateLabel: (label: string) => Promise<void>;
   onOpenConversation: (conversation: TaskConversationItem) => void;
   onArchiveTask: (task: Task) => void;
-  onRestoreTask?: (task: Task) => void;
   onDeleteTask: (task: Task) => void;
   onScopeChange?: (scope: PackageBoardScope | null) => void;
   renderZipBoard: (scope: {
@@ -119,13 +122,56 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+type VmLayout = {
+  columnWidthPreset: "narrow" | "standard" | "wide";
+  cardDensity: "compact" | "comfortable";
+  boardScrollLeft: number;
+  columnScrollTop: Record<string, number>;
+  zipExpansion: Record<string, boolean>;
+};
+const EMPTY_VM_LAYOUT: VmLayout = {
+  columnWidthPreset: "standard",
+  cardDensity: "comfortable",
+  boardScrollLeft: 0,
+  columnScrollTop: {},
+  zipExpansion: {},
+};
+
+// Dragging the board background pans it horizontally; dragging inside a
+// column (header or blank space, never a card or control) pans the column
+// vertically and the board horizontally, matching the ZIP unified board.
+const PAN_THRESHOLD_PX = 6;
+const LAYOUT_WRITE_DELAY_MS = 120;
+
+type PanState = {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startScrollLeft: number;
+  startScrollTop: number;
+  startBoardScrollLeft?: number;
+  captured: boolean;
+};
+
+function isInteractivePanTarget(target: EventTarget | null) {
+  return (
+    target instanceof Element &&
+    Boolean(
+      target.closest("button,a,input,select,textarea,[draggable='true']"),
+    )
+  );
+}
+
+function canPanBoardBlankArea(target: EventTarget | null) {
+  if (!(target instanceof Element) || isInteractivePanTarget(target)) return false;
+  // Columns own their own vertical scroll surface; the board gesture is only
+  // for the grid background and gaps between columns.
+  return !target.closest(".unified-workflow-column");
+}
+
 export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
   const { text, language } = useTaskboardI18n();
-  const bulkSelection = useBulkTaskSelection();
   const [packages, setPackages] = useState<FeishuPackageSummary[]>([]);
-  // Until the registry arrives every alias looks historical, so a restore
-  // warning must wait: telling someone their package is gone would be wrong.
-  const [packagesLoaded, setPackagesLoaded] = useState(false);
   const [selected, setSelected] = useState<{
     subjectKey: string;
     alias: string | null;
@@ -138,7 +184,6 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
   const [showHistory, setShowHistory] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
   const choices = useMemo(
     () =>
       packageBoardChoices(
@@ -176,13 +221,336 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
   const columns = isVm
     ? (VM_PACKAGE_COLUMNS as typeof ZIP_COLUMNS)
     : ZIP_COLUMNS;
+  // The VM board shares the unified board's layout state (column width, card
+  // density, scroll positions), but stores it under its own view scope so
+  // toggling one board never moves the other.
+  const vmViewId = `vm:${selectedAlias ?? ""}:${currentBoard?.settings.activeViewId ?? "all"}`;
+  const vmLayoutKey = stageIds.join(",");
+  const vmLayoutStageIds = useMemo(
+    () => (vmLayoutKey ? vmLayoutKey.split(",") : []),
+    [vmLayoutKey],
+  );
+  const [vmLayout, setVmLayout] = useState<VmLayout>(() => EMPTY_VM_LAYOUT);
+  const vmLayoutRef = useRef<VmLayout>(vmLayout);
+  vmLayoutRef.current = vmLayout;
+  const vmBoardElementRef = useRef<HTMLDivElement | null>(null);
+  const vmColumnElementRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const vmLayoutWriteTimerRef = useRef<number | null>(null);
+  const vmBoardPanRef = useRef<PanState | null>(null);
+  const vmColumnPanRef = useRef<{
+    stage: PackageBoardStage;
+    target: HTMLElement | null;
+    state: PanState;
+  } | null>(null);
+  const [vmPanSurface, setVmPanSurface] = useState<"board" | "column" | null>(
+    null,
+  );
+
+  const clearVmPanStates = useCallback(() => {
+    const boardPan = vmBoardPanRef.current;
+    if (
+      boardPan &&
+      vmBoardElementRef.current?.hasPointerCapture?.(boardPan.pointerId)
+    ) {
+      vmBoardElementRef.current.releasePointerCapture(boardPan.pointerId);
+    }
+    const columnPan = vmColumnPanRef.current;
+    if (columnPan?.target?.hasPointerCapture?.(columnPan.state.pointerId)) {
+      columnPan.target.releasePointerCapture(columnPan.state.pointerId);
+    }
+    vmBoardPanRef.current = null;
+    vmColumnPanRef.current = null;
+    setVmPanSurface(null);
+  }, []);
+
+  const restoreVmScrollPositions = useCallback(() => {
+    const board = vmBoardElementRef.current;
+    if (board) board.scrollLeft = vmLayoutRef.current.boardScrollLeft;
+    for (const stageId of vmLayoutStageIds) {
+      const column = vmColumnElementRefs.current[stageId];
+      if (column) {
+        column.scrollTop = vmLayoutRef.current.columnScrollTop[stageId] ?? 0;
+      }
+    }
+  }, [vmLayoutStageIds]);
+
+  const queueVmLayoutWrite = useCallback(() => {
+    if (typeof window === "undefined" || vmLayoutWriteTimerRef.current !== null) {
+      return;
+    }
+    vmLayoutWriteTimerRef.current = window.setTimeout(() => {
+      vmLayoutWriteTimerRef.current = null;
+      writeUnifiedWorkflowLayout(
+        props.projectId,
+        vmViewId,
+        vmLayoutRef.current,
+        vmLayoutStageIds,
+      );
+    }, LAYOUT_WRITE_DELAY_MS);
+  }, [props.projectId, vmViewId, vmLayoutStageIds]);
+
+  const updateVmLayout = useCallback(
+    (patch: Partial<VmLayout>, reset = false) => {
+      if (reset) {
+        const defaults = resetUnifiedWorkflowLayout(
+          props.projectId,
+          vmViewId,
+          vmLayoutStageIds,
+        ) as VmLayout;
+        vmLayoutRef.current = defaults;
+        setVmLayout(defaults);
+        clearVmPanStates();
+        restoreVmScrollPositions();
+        return;
+      }
+      const current = vmLayoutRef.current;
+      const next = normalizeUnifiedWorkflowLayout(
+        {
+          ...current,
+          ...patch,
+          columnScrollTop: {
+            ...current.columnScrollTop,
+            ...(patch.columnScrollTop ?? {}),
+          },
+          zipExpansion: {
+            ...current.zipExpansion,
+            ...(patch.zipExpansion ?? {}),
+          },
+        },
+        vmLayoutStageIds,
+      ) as VmLayout;
+      vmLayoutRef.current = next;
+      setVmLayout(next);
+      queueVmLayoutWrite();
+    },
+    [
+      clearVmPanStates,
+      props.projectId,
+      queueVmLayoutWrite,
+      restoreVmScrollPositions,
+      vmLayoutStageIds,
+      vmViewId,
+    ],
+  );
+
+  useLayoutEffect(() => {
+    if (!isVm) return;
+    clearVmPanStates();
+    if (
+      vmLayoutWriteTimerRef.current !== null &&
+      typeof window !== "undefined"
+    ) {
+      window.clearTimeout(vmLayoutWriteTimerRef.current);
+      vmLayoutWriteTimerRef.current = null;
+    }
+    const loaded = readUnifiedWorkflowLayout(
+      props.projectId,
+      vmViewId,
+      vmLayoutStageIds,
+    ) as VmLayout;
+    vmLayoutRef.current = loaded;
+    setVmLayout(loaded);
+    restoreVmScrollPositions();
+  }, [
+    clearVmPanStates,
+    isVm,
+    props.projectId,
+    restoreVmScrollPositions,
+    vmViewId,
+    vmLayoutStageIds,
+  ]);
+
+  const vmBoardReady = isVm && Boolean(currentBoard) && !loading;
+  useLayoutEffect(() => {
+    if (!vmBoardReady) return;
+    restoreVmScrollPositions();
+  }, [restoreVmScrollPositions, vmBoardReady]);
+
+  useEffect(
+    () => () => {
+      clearVmPanStates();
+      if (
+        vmLayoutWriteTimerRef.current !== null &&
+        typeof window !== "undefined"
+      ) {
+        window.clearTimeout(vmLayoutWriteTimerRef.current);
+        vmLayoutWriteTimerRef.current = null;
+      }
+    },
+    [clearVmPanStates],
+  );
+
+  useEffect(() => {
+    const onPointerEnd = (event: PointerEvent) => {
+      const boardPan = vmBoardPanRef.current;
+      const columnPan = vmColumnPanRef.current;
+      if (
+        boardPan?.pointerId === event.pointerId ||
+        columnPan?.state.pointerId === event.pointerId
+      ) {
+        clearVmPanStates();
+      }
+    };
+    window.addEventListener("pointerup", onPointerEnd, true);
+    window.addEventListener("pointercancel", onPointerEnd, true);
+    return () => {
+      window.removeEventListener("pointerup", onPointerEnd, true);
+      window.removeEventListener("pointercancel", onPointerEnd, true);
+    };
+  }, [clearVmPanStates]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") clearVmPanStates();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [clearVmPanStates]);
+
+  const handleVmBoardScroll = useCallback(
+    (event: React.UIEvent<HTMLDivElement>) => {
+      updateVmLayout({ boardScrollLeft: event.currentTarget.scrollLeft });
+    },
+    [updateVmLayout],
+  );
+
+  const handleVmColumnScroll = useCallback(
+    (stage: PackageBoardStage, scrollTop: number) => {
+      updateVmLayout({ columnScrollTop: { [stage]: scrollTop } });
+    },
+    [updateVmLayout],
+  );
+
+  const handleVmBoardPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || !canPanBoardBlankArea(event.target)) return;
+      clearVmPanStates();
+      vmBoardPanRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        startScrollLeft: event.currentTarget.scrollLeft,
+        startScrollTop: event.currentTarget.scrollTop,
+        captured: false,
+      };
+    },
+    [clearVmPanStates],
+  );
+
+  const handleVmBoardPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const pan = vmBoardPanRef.current;
+      const board = event.currentTarget;
+      if (!pan || pan.pointerId !== event.pointerId) return;
+      const deltaX = event.clientX - pan.startX;
+      if (!pan.captured && Math.abs(deltaX) < PAN_THRESHOLD_PX) return;
+      if (!pan.captured) {
+        try {
+          board.setPointerCapture(event.pointerId);
+        } catch {
+          /* pointer already ended */
+        }
+        pan.captured = true;
+        setVmPanSurface("board");
+      }
+      event.preventDefault();
+      board.scrollLeft = Math.max(0, pan.startScrollLeft - deltaX);
+    },
+    [],
+  );
+
+  const handleVmColumnPointerDown = useCallback(
+    (stage: PackageBoardStage, event: ReactPointerEvent<HTMLElement>) => {
+      if (event.button !== 0 || isInteractivePanTarget(event.target)) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(".unified-workflow-item")
+      ) {
+        return;
+      }
+      clearVmPanStates();
+      const column = vmColumnElementRefs.current[stage];
+      vmColumnPanRef.current = {
+        stage,
+        target: event.currentTarget,
+        state: {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          startScrollLeft: column?.scrollLeft ?? 0,
+          startScrollTop: column?.scrollTop ?? 0,
+          startBoardScrollLeft: vmBoardElementRef.current?.scrollLeft ?? 0,
+          captured: false,
+        },
+      };
+    },
+    [clearVmPanStates],
+  );
+
+  const handleVmColumnPointerMove = useCallback(
+    (stage: PackageBoardStage, event: ReactPointerEvent<HTMLElement>) => {
+      const pan = vmColumnPanRef.current;
+      const column = vmColumnElementRefs.current[stage];
+      if (
+        !pan ||
+        pan.stage !== stage ||
+        pan.state.pointerId !== event.pointerId ||
+        !column
+      ) {
+        return;
+      }
+      const deltaX = event.clientX - pan.state.startX;
+      const deltaY = event.clientY - pan.state.startY;
+      if (
+        !pan.state.captured &&
+        Math.max(Math.abs(deltaX), Math.abs(deltaY)) < PAN_THRESHOLD_PX
+      ) {
+        return;
+      }
+      if (!pan.state.captured) {
+        const captureTarget = pan.target ?? event.currentTarget;
+        pan.target = captureTarget;
+        try {
+          captureTarget.setPointerCapture?.(event.pointerId);
+        } catch {
+          /* pointer already ended */
+        }
+        pan.state.captured = true;
+        setVmPanSurface("column");
+      }
+      event.preventDefault();
+      column.scrollTop = Math.max(0, pan.state.startScrollTop - deltaY);
+      const board = vmBoardElementRef.current;
+      if (board && typeof pan.state.startBoardScrollLeft === "number") {
+        board.scrollLeft = Math.max(0, pan.state.startBoardScrollLeft - deltaX);
+      }
+    },
+    [],
+  );
+
+  const handleVmBoardPointerUp = useCallback(
+    () => clearVmPanStates(),
+    [clearVmPanStates],
+  );
+  const handleVmBoardPointerCancel = useCallback(
+    () => clearVmPanStates(),
+    [clearVmPanStates],
+  );
+  const handleVmColumnPointerUp = useCallback(
+    () => clearVmPanStates(),
+    [clearVmPanStates],
+  );
+  const handleVmColumnPointerCancel = useCallback(
+    () => clearVmPanStates(),
+    [clearVmPanStates],
+  );
 
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     void listFeishuPackages(controller.signal)
       .then((value) => {
-        if (!controller.signal.aborted) { setPackages(value); setPackagesLoaded(true); }
+        if (!controller.signal.aborted) setPackages(value);
       })
       .catch((error) => {
         if (!controller.signal.aborted) setError(errorText(error));
@@ -210,7 +578,6 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
   ]);
   useEffect(() => {
     setShowHistory(false);
-    setShowArchived(false);
     setError(null);
     setLoading(Boolean(enabled && selectedAlias));
     if (!enabled || !selectedAlias) return;
@@ -292,17 +659,6 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
   for (const stage of Object.keys(projection.groups))
     projection.groups[stage] = projection.groups[stage].filter(matches);
   projection.history = projection.history.filter(matches);
-  const archived = archivedPackageTasks(
-    props.historicalTasks ?? [],
-    { subjectKey: props.subjectKey, packageAlias: selectedAlias },
-    {
-      search: props.search ?? "",
-      filters: props.filters ?? null,
-      matchFilters,
-      matchSearch: (task: Task, query: string) =>
-        matchesTaskSearch(task, query, language),
-    },
-  ) as { total: number; visible: Task[] };
   function columnName(id: PackageBoardStage) {
     const defaults = columns.find((column) => column.id === id);
     const override = currentBoard?.settings.stageDisplays.find(
@@ -313,6 +669,25 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
       override?.enName ?? defaults?.en ?? id,
     );
   }
+  function columnDescription(id: PackageBoardStage) {
+    const meta = (
+      VM_PACKAGE_COLUMN_META as Record<
+        string,
+        { zhDescription: string; enDescription: string }
+      >
+    )[id];
+    if (!meta) return null;
+    const override = currentBoard?.settings.stageDisplays.find(
+      (display) => display.stageId === id,
+    );
+    return text(
+      override?.zhDescription?.trim() || meta.zhDescription,
+      override?.enDescription?.trim() || meta.enDescription,
+    );
+  }
+  const hasActiveFilters =
+    taskFilterCount(props.filters ?? EMPTY_TASK_FILTERS) > 0 ||
+    Boolean(props.search?.trim());
   return (
     <section
       className="package-workflow-workspace"
@@ -383,9 +758,55 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
         })
       ) : (
         <section
-          className="unified-workflow-board"
+          className={`unified-workflow-board unified-workflow-board--vm${vmPanSurface ? " is-panning" : ""}`}
+          data-layout-density={vmLayout.cardDensity}
           aria-label={text("MP4 自动流程看板", "MP4 automatic workflow board")}
         >
+          <div
+            className="unified-workflow-layout-controls"
+            aria-label={text("看板布局", "Board layout")}
+          >
+            <label>
+              <span>{text("列宽", "Column width")}</span>
+              <select
+                value={vmLayout.columnWidthPreset}
+                onChange={(event) =>
+                  updateVmLayout({
+                    columnWidthPreset: event.target
+                      .value as typeof vmLayout.columnWidthPreset,
+                  })
+                }
+              >
+                <option value="narrow">{text("窄", "Narrow")}</option>
+                <option value="standard">{text("标准", "Standard")}</option>
+                <option value="wide">{text("宽", "Wide")}</option>
+              </select>
+            </label>
+            <label>
+              <span>{text("卡片密度", "Card density")}</span>
+              <select
+                value={vmLayout.cardDensity}
+                onChange={(event) =>
+                  updateVmLayout({
+                    cardDensity: event.target
+                      .value as typeof vmLayout.cardDensity,
+                  })
+                }
+              >
+                <option value="compact">{text("紧凑", "Compact")}</option>
+                <option value="comfortable">{text("舒适", "Comfortable")}</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className="unified-workflow-layout-reset"
+              title={text("恢复默认布局", "Reset board layout")}
+              aria-label={text("恢复默认布局", "Reset board layout")}
+              onClick={() => updateVmLayout({}, true)}
+            >
+              <LinearIcon name="recurrence" />
+            </button>
+          </div>
           {Object.entries(projection.groups).some(
             ([stage, items]) =>
               !stageIds.includes(stage as PackageBoardStage) &&
@@ -398,29 +819,107 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
               )}
             </p>
           )}
-          <div className="unified-workflow-board-scroll">
+          <div
+            className="unified-workflow-board-scroll"
+            ref={vmBoardElementRef}
+            onScroll={handleVmBoardScroll}
+            onPointerDown={handleVmBoardPointerDown}
+            onPointerMove={handleVmBoardPointerMove}
+            onPointerUp={handleVmBoardPointerUp}
+            onPointerCancel={handleVmBoardPointerCancel}
+          >
             <div
               className="unified-workflow-board-grid"
               style={
-                { "--unified-stage-count": stageIds.length } as CSSProperties
+                {
+                  "--unified-stage-count": String(Math.max(1, stageIds.length)),
+                  "--unified-column-width": `${columnWidthPx(vmLayout.columnWidthPreset)}px`,
+                } as CSSProperties
               }
             >
-              {stageIds.map((stage) => (
+              {stageIds.map((stage) => {
+                const items = projection.groups[stage] ?? [];
+                const meta = (
+                  VM_PACKAGE_COLUMN_META as Record<
+                    string,
+                    { icon: LinearIconName; tone: string }
+                  >
+                )[stage];
+                return (
                 <section
                   key={stage}
                   role="region"
                   aria-label={columnName(stage)}
-                  className="unified-workflow-column"
+                  className={`unified-workflow-column unified-workflow-column--vm unified-workflow-column-${stage}`}
+                  onPointerDown={(event) =>
+                    handleVmColumnPointerDown(stage, event)
+                  }
+                  onPointerMove={(event) =>
+                    handleVmColumnPointerMove(stage, event)
+                  }
+                  onPointerUp={handleVmColumnPointerUp}
+                  onPointerCancel={handleVmColumnPointerCancel}
                 >
                   <header className="unified-workflow-column-header">
-                    <h2>{columnName(stage)}</h2>
-                    <span>{projection.groups[stage]?.length ?? 0}</span>
+                    <div className="unified-workflow-column-header-copy">
+                      <div className="unified-workflow-column-heading">
+                        {meta && (
+                          <span
+                            className={`unified-workflow-column-icon status-icon-${meta.tone}`}
+                          >
+                            <LinearIcon name={meta.icon} />
+                          </span>
+                        )}
+                        <h2 id={`vm-workflow-column-${stage}`}>
+                          {columnName(stage)}
+                        </h2>
+                        <div
+                          className="unified-workflow-column-counts"
+                          aria-label={text("任务数量", "Task count")}
+                        >
+                          <span className="unified-workflow-column-task-count">
+                            {text(
+                              `${items.length} 个任务`,
+                              `${items.length} task${items.length === 1 ? "" : "s"}`,
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                      {columnDescription(stage) && (
+                        <p
+                          className="unified-workflow-column-description"
+                          title={columnDescription(stage) ?? undefined}
+                        >
+                          {columnDescription(stage)}
+                        </p>
+                      )}
+                    </div>
                     <BulkSelectAll
-                      tasks={(projection.groups[stage] ?? []).map((item) => item.task)}
+                      tasks={items.map((item) => item.task)}
                     />
                   </header>
-                  <div className="unified-workflow-column-list">
-                    {(projection.groups[stage] ?? []).map((item) => {
+                  <div
+                    className="unified-workflow-column-list"
+                    ref={(element) => {
+                      vmColumnElementRefs.current[stage] = element;
+                    }}
+                    onScroll={(event) =>
+                      handleVmColumnScroll(
+                        stage,
+                        event.currentTarget.scrollTop,
+                      )
+                    }
+                  >
+                    {items.length === 0 ? (
+                      <div className="unified-workflow-column-empty">
+                        {hasActiveFilters
+                          ? text(
+                              "当前筛选下无匹配任务",
+                              "No tasks match the current filters",
+                            )
+                          : text("暂无任务", "No tasks")}
+                      </div>
+                    ) : items.map((item) => {
                       const presentation =
                         props.presentations[item.task.id] ?? EMPTY_PRESENTATION;
                       return (
@@ -497,97 +996,10 @@ export function PackageWorkflowWorkspace({ enabled = true, ...props }: Props) {
                     })}
                   </div>
                 </section>
-              ))}
+                );
+              })}
             </div>
           </div>
-          {archived.total > 0 && (
-            <div className="package-workflow-history package-workflow-archived">
-              <button
-                type="button"
-                aria-expanded={showArchived}
-                onClick={() => setShowArchived((value) => !value)}
-              >
-                {text(
-                  `已归档 (${archived.total})`,
-                  `Archived (${archived.total})`,
-                )}
-              </button>
-              {showArchived && bulkSelection?.active && (
-                <BulkSelectAll
-                  tasks={archived.visible.filter((task) => task.source !== "jira")}
-                />
-              )}
-              {showArchived && packagesLoaded && choice?.historical && (
-                <p className="package-workflow-archived-note">
-                  {text(
-                    "该剪辑包已从 Auto-Cut 包中删除，恢复会被拒绝；请先重新配置并启用原包。",
-                    "This package was removed from Auto-Cut packages, so restoring would be refused. Configure and enable it again first.",
-                  )}
-                </p>
-              )}
-              {showArchived && packagesLoaded && !choice?.historical && choice?.enabled === false && (
-                <p className="package-workflow-archived-note">
-                  {text(
-                    "该剪辑包当前未启用，恢复会被拒绝；请先在 Auto-Cut 包中启用它。",
-                    "This package is disabled, so restoring would be refused. Enable it under Auto-Cut packages first.",
-                  )}
-                </p>
-              )}
-              {showArchived &&
-                archived.visible.map((task) => (
-                  <div className="package-workflow-archived-row" key={task.id}>
-                    {bulkSelection?.active && task.source !== "jira" && (
-                      <BulkSelectOverlay task={task} />
-                    )}
-                    <button
-                      type="button"
-                      className="package-workflow-archived-open"
-                      onClick={() => props.onOpenTask(task)}
-                    >
-                      {task.externalKey ?? task.identifier} · {task.title}
-                    </button>
-                    {props.onRestoreTask && task.source !== "jira" && (
-                      <button
-                        type="button"
-                        className="package-workflow-archived-restore"
-                        disabled={packagesLoaded && (choice?.enabled === false || choice?.historical === true)}
-                        title={packagesLoaded && choice?.historical
-                          ? text("该剪辑包已删除，无法恢复", "The package was removed, so it cannot be restored")
-                          : packagesLoaded && choice?.enabled === false
-                            ? text("该剪辑包未启用，无法恢复", "The package is disabled, so it cannot be restored")
-                            : text(
-                              "把它恢复到看板上。适用于被迟到事件误归档的任务",
-                              "Put it back on the board, for tasks a late event archived by mistake",
-                            )}
-                        onClick={() => props.onRestoreTask?.(task)}
-                      >
-                        {text("恢复", "Restore")}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="package-workflow-archived-delete"
-                      aria-label={text(
-                        `永久删除 ${task.externalKey ?? task.identifier}`,
-                        `Delete ${task.externalKey ?? task.identifier} permanently`,
-                      )}
-                      title={text("永久删除任务", "Delete task permanently")}
-                      onClick={() => props.onDeleteTask(task)}
-                    >
-                      <DeleteIcon color="currentColor" size={14} />
-                    </button>
-                  </div>
-                ))}
-              {showArchived && archived.total > archived.visible.length && (
-                <p className="package-workflow-archived-note">
-                  {text(
-                    `另有 ${archived.total - archived.visible.length} 条较早的已归档任务，可用搜索缩小范围。`,
-                    `${archived.total - archived.visible.length} older archived tasks are not shown; narrow the search to find them.`,
-                  )}
-                </p>
-              )}
-            </div>
-          )}
           {projection.history.length > 0 && (
             <div className="package-workflow-history">
               <button

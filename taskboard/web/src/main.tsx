@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { initializeTaskboardStorage } from "./storage";
 import "./styles.css";
+import "./polish.css";
 
 async function main() {
   await initializeTaskboardStorage();

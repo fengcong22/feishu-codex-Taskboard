@@ -12,6 +12,68 @@ export const VM_PACKAGE_COLUMNS = Object.freeze(
   ].map(([id, zh, en]) => Object.freeze({ id, zh, en })),
 );
 
+/**
+ * Presentation metadata for the VM board columns. Icons/tone mirror the ZIP
+ * unified board so both package boards share one header language; the tone
+ * maps to an existing `status-icon-*` colour class.
+ */
+export const VM_PACKAGE_COLUMN_META = Object.freeze({
+  todo: Object.freeze({
+    icon: "statusTodo",
+    tone: "todo",
+    zhDescription: "任务已登记，等待本机自动流程接手。",
+    enDescription: "The task is registered and waiting for the local automatic workflow.",
+  }),
+  materials: Object.freeze({
+    icon: "attachment",
+    tone: "queued",
+    zhDescription: "正在申请、审批或下载源视频。",
+    enDescription: "Requesting, approving, or downloading the source video.",
+  }),
+  queued: Object.freeze({
+    icon: "statusStarted",
+    tone: "queued",
+    zhDescription: "等待可用的渲染名额。",
+    enDescription: "Waiting for an available render slot.",
+  }),
+  editing: Object.freeze({
+    icon: "play",
+    tone: "progress",
+    zhDescription: "AI 正在规划、剪辑并渲染成片。",
+    enDescription: "AI is planning, editing, and rendering the video.",
+  }),
+  feishu_delivery: Object.freeze({
+    icon: "send",
+    tone: "progress",
+    zhDescription: "成片已就绪，正在回写飞书进度或附件说明。",
+    enDescription: "The video is ready; progress or notes are being written back to Feishu.",
+  }),
+  awaiting_feishu_review: Object.freeze({
+    icon: "conversation",
+    tone: "review",
+    zhDescription: "成片已交付，等待飞书审核。",
+    enDescription: "Delivered and waiting for Feishu review.",
+  }),
+  nas_upload: Object.freeze({
+    icon: "folder",
+    tone: "progress",
+    zhDescription: "审核通过后，成片正在归档到 NAS。",
+    enDescription: "Archiving the approved video to NAS.",
+  }),
+  completed: Object.freeze({
+    icon: "statusDone",
+    tone: "done",
+    zhDescription: "NAS 归档已确认，业务流程完成。",
+    enDescription: "NAS archive confirmed; the workflow is complete.",
+  }),
+  needs_attention: Object.freeze({
+    icon: "alert",
+    tone: "blocked",
+    zhDescription: "运行出错或需要人工处理后才能继续。",
+    enDescription: "The run needs attention before it can continue.",
+  }),
+});
+
 export function scopedPackageTasks(tasks, { subjectKey, packageAlias }) {
   return (Array.isArray(tasks) ? tasks : []).filter(
     (task) =>
@@ -29,9 +91,6 @@ export function packageBoardChoices(packages, tasks, activeAlias) {
       ...item,
       name: item.identity?.displayName || item.name,
       historical: false,
-      // Restoring an archived task requires its package to still be enabled;
-      // surfacing that here lets the board explain it before a click fails.
-      enabled: item.state === "enabled",
       workflowTemplate: item.workflowTemplate ?? {
         id: "document_draft_zip",
         version: 1,
