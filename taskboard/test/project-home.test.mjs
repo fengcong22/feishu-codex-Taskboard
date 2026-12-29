@@ -149,9 +149,15 @@ test("all project-scoped async results reject stale project and subject generati
   assert.match(saveEditorSource, /const projectId = selectedProjectId/);
   assert.match(saveEditorSource, /const subjectKey = selectedFeishuSubjectKeyRef\.current/);
   assert.match(saveEditorSource, /const requestGeneration = projectRequestGenerationRef\.current/);
+  const firstTaskUpdate = (source) => Math.min(
+    ...["setTasks(", "mapTasksEverywhere("].map((token) => {
+      const index = source.indexOf(token);
+      return index === -1 ? Number.POSITIVE_INFINITY : index;
+    }),
+  );
   assert.ok(
     saveEditorSource.indexOf("projectRequestIsCurrent(projectId, subjectKey, requestGeneration)")
-      < saveEditorSource.indexOf("setTasks("),
+      < firstTaskUpdate(saveEditorSource),
     "save response must be checked before it can update the selected board",
   );
   assert.ok(
@@ -163,7 +169,7 @@ test("all project-scoped async results reject stale project and subject generati
   assert.match(duplicateTaskSource, /projectRequestIsCurrent\(projectId, subjectKey, requestGeneration\)/);
   assert.ok(
     duplicateTaskSource.indexOf("projectRequestIsCurrent(projectId, subjectKey, requestGeneration)")
-      < duplicateTaskSource.indexOf("setTasks("),
+      < firstTaskUpdate(duplicateTaskSource),
     "duplicate response must be checked before it can update the selected board",
   );
 });

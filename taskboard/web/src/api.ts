@@ -1627,8 +1627,12 @@ export function getPackageWorkflowBoard(subjectKey: string, packageAlias: string
   return request(`/api/local/feishu/package-board?${new URLSearchParams({subjectKey,packageAlias})}`, {signal});
 }
 
-export function getVmOverview(projectId: string | null, signal?: AbortSignal): Promise<import("./types").VmOverview> {
-  const query = projectId === null ? "" : `?${new URLSearchParams({ projectId })}`;
+export function getVmOverview(projectId: string | null | string[], signal?: AbortSignal): Promise<import("./types").VmOverview> {
+  const query = projectId === null
+    ? ""
+    : Array.isArray(projectId)
+      ? `?${new URLSearchParams({ projectIds: projectId.join(",") })}`
+      : `?${new URLSearchParams({ projectId })}`;
   return request(`/api/local/feishu/vm-overview${query}`, { signal });
 }
 

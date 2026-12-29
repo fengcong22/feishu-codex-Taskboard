@@ -680,6 +680,8 @@ function taskToDraft(task: Task): TaskDraft {
 interface LocalRealtimeSyncProps {
   selectedProjectId: string;
   detailTaskId: string | null;
+  /** Project of the open detail task when it belongs to another subject on the shared dashboard. */
+  detailProjectId: string | null;
   refreshProjectList: () => Promise<void>;
   refreshTasks: (
     projectId: string,
@@ -689,6 +691,8 @@ interface LocalRealtimeSyncProps {
     projectId: string,
     options?: { quiet?: boolean; signal?: AbortSignal },
   ) => Promise<void>;
+  /** Re-read the tasks of every subject on the shared package dashboard. */
+  refreshDashboardScope: () => void;
   refreshWorkflowOptions: (projectId: string, signal?: AbortSignal) => Promise<void>;
   setConnection: Dispatch<SetStateAction<ConnectionState>>;
   setCommentsRevision: Dispatch<SetStateAction<number>>;
@@ -703,9 +707,11 @@ interface LocalRealtimeSyncProps {
 function LocalRealtimeSync({
   selectedProjectId,
   detailTaskId,
+  detailProjectId,
   refreshProjectList,
   refreshTasks,
   refreshArtifactUploads,
+  refreshDashboardScope,
   refreshWorkflowOptions,
   setConnection,
   setCommentsRevision,
@@ -784,9 +790,15 @@ function LocalRealtimeSync({
       }
       if (event.type.startsWith("task.")) {
         scheduleRefresh({ projects: true, tasks: affectsSelectedProject });
+        if (detailProjectId && eventProjectId === detailProjectId && eventProjectId !== selectedProjectId) {
+          refreshDashboardScope();
+        }
         return;
       }
-      if (!affectsSelectedProject) return;
+      const affectsDetailProject = Boolean(detailProjectId)
+        && eventProjectId === detailProjectId
+        && detailProjectId !== selectedProjectId;
+      if (!affectsSelectedProject && !affectsDetailProject) return;
       if (event.type === "workflow.updated") {
         if (selectedProjectId) void refreshWorkflowOptions(selectedProjectId);
         return;
@@ -841,6 +853,8 @@ function LocalRealtimeSync({
     };
   }, [
     detailTaskId,
+    detailProjectId,
+    refreshDashboardScope,
     refreshProjectBoardDisplaySettings,
     refreshProjectList,
       refreshArtifactUploads,
@@ -928,6 +942,28 @@ export function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   /** Tasks of every subject that shares the selected package; keyed by the scope it was loaded for. */
   const [dashboardScopeTasks, setDashboardScopeTasks] = useState<{ key: string; tasks: Task[] } | null>(null);
+  /**
+   * Tasks of every subject that shares the selected package, plus their
+   * archived ones, so a shared dashboard can list and delete across subjects.
+   */
+  const [dashboardScopeArchivedTasks, setDashboardScopeArchivedTasks] = useState<Task[]>([]);
+  /** Bumped after a task leaves the board so the VM overview stops listing it. */
+  const [vmOverviewRevision, setVmOverviewRevision] = useState(0);
+  /** Bumped when another subject's task changes while its detail is open on the shared dashboard. */
+  const [dashboardScopeRevision, setDashboardScopeRevision] = useState(0);
+  const refreshDashboardScope = useCallback(() => {
+    setDashboardScopeRevision((current) => current + 1);
+  }, []);
+  /**
+   * Keep the shared dashboard's aggregated list in step with edits made to its
+   * tasks, whichever subject they came from.
+   */
+  const mapTasksEverywhere = useCallback((updater: (current: Task[]) => Task[]) => {
+    setTasks((current) => updater(current));
+    setDashboardScopeTasks((current) => (current === null
+      ? null
+      : { ...current, tasks: updater(current.tasks) }));
+  }, []);
   const [archivedTasks, setArchivedTasks] = useState<Task[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [hasLoadedTasks, setHasLoadedTasks] = useState(false);
@@ -1243,6 +1279,7 @@ export function App() {
   useEffect(() => {
     if (!dashboardPackageProjectIds || dashboardPackageProjectIds.length <= 1) {
       setDashboardScopeTasks(null);
+      setDashboardScopeArchivedTasks([]);
       return undefined;
     }
     let disposed = false;
@@ -1250,20 +1287,32 @@ export function App() {
     const load = async () => {
       if (document.hidden) return;
       try {
-        const lists = await Promise.all(dashboardPackageProjectIds.map((projectId) => (
-          projectId === selectedProjectId
-            ? Promise.resolve(tasks)
-            : listTasks(projectId, controller.signal)
-        )));
+        const [lists, archivedLists] = await Promise.all([
+          Promise.all(dashboardPackageProjectIds.map((projectId) => (
+            projectId === selectedProjectId
+              ? Promise.resolve(tasks)
+              : listTasks(projectId, controller.signal)
+          ))),
+          Promise.all(dashboardPackageProjectIds.map((projectId) => (
+            projectId === selectedProjectId
+              ? Promise.resolve(archivedTasks)
+              : listArchivedTasks(projectId, controller.signal)
+          ))),
+        ]);
         if (disposed) return;
         const byId = new Map<string, Task>();
         for (const list of lists) {
           for (const task of list) byId.set(task.id, task);
         }
+        const archivedById = new Map<string, Task>();
+        for (const list of archivedLists) {
+          for (const task of list) archivedById.set(task.id, task);
+        }
         setDashboardScopeTasks({
           key: dashboardPackageProjectIdsKey,
           tasks: sortTasks([...byId.values()]),
         });
+        setDashboardScopeArchivedTasks(sortTasks([...archivedById.values()]));
       } catch (error) {
         if (disposed || (error instanceof Error && error.name === "AbortError")) return;
         // Keep the last snapshot; the next tick retries quietly.
@@ -1276,7 +1325,7 @@ export function App() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [dashboardPackageProjectIdsKey, selectedProjectId, tasks]);
+  }, [dashboardPackageProjectIdsKey, dashboardScopeRevision, selectedProjectId, tasks, archivedTasks]);
   const isJiraProject = selectedProject?.source === "jira";
   const storedBoardDisplaySettings = projectBoardDisplaySettings[selectedProjectId]
     ?? (isAllProjects
@@ -1499,9 +1548,41 @@ export function App() {
   }, [automationProjectContext, hostContext, manageTaskboardSkillPath, selectedProject]);
   const referenceTasks = useMemo(() => [...tasks, ...archivedTasks], [archivedTasks, tasks]);
   const detailTask = detailTaskIdentifier
-    ? referenceTasks.find((task) => task.identifier === detailTaskIdentifier) ?? null
+    ? referenceTasks.find((task) => task.identifier === detailTaskIdentifier)
+      // A shared package dashboard lists several subjects' tasks; opening one
+      // from another subject must find it outside this project's own list.
+      ?? dashboardScopeTasks?.tasks.find((task) => task.identifier === detailTaskIdentifier)
+      ?? dashboardScopeArchivedTasks.find((task) => task.identifier === detailTaskIdentifier)
+      ?? null
     : null;
   const detailTaskId = detailTask?.id ?? null;
+  // The detail view shows one task, which may belong to another subject on the
+  // shared dashboard, so its related lists follow that task's project.
+  const detailTaskScopeTasks = useMemo(() => {
+    if (!detailTask) return tasks;
+    if (detailTask.projectId === selectedProjectId) return tasks;
+    return (dashboardScopeTasks?.tasks ?? []).filter((candidate) => (
+      candidate.projectId === detailTask.projectId
+    ));
+  }, [dashboardScopeTasks, detailTask, selectedProjectId, tasks]);
+  const detailTaskReferenceTasks = useMemo(() => {
+    if (!detailTask) return referenceTasks;
+    const archived = detailTask.projectId === selectedProjectId
+      ? archivedTasks
+      : dashboardScopeArchivedTasks;
+    const byId = new Map(detailTaskScopeTasks.map((task) => [task.id, task]));
+    for (const task of archived) {
+      if (task.projectId === detailTask.projectId) byId.set(task.id, task);
+    }
+    return [...byId.values()];
+  }, [
+    archivedTasks,
+    dashboardScopeArchivedTasks,
+    detailTask,
+    detailTaskScopeTasks,
+    referenceTasks,
+    selectedProjectId,
+  ]);
   const contextMenuTask = contextMenu
     ? tasks.find((task) => task.id === contextMenu.taskId) ?? null
     : null;
@@ -1511,6 +1592,13 @@ export function App() {
   const availableLabels = isAllProjects
     ? [...new Set(projects.flatMap((project) => project.labels))]
     : selectedProject?.labels ?? [];
+  // A task opened from the shared dashboard may belong to another subject, so
+  // its labels come from that subject's project.
+  const detailAvailableLabels = isAllProjects
+    || !detailTask
+    || detailTask.projectId === selectedProjectId
+    ? availableLabels
+    : projects.find((project) => project.id === detailTask.projectId)?.labels ?? [];
   const projectNames = useMemo(() => Object.fromEntries(projects.map((project) => [
     project.id,
     project.id === GLOBAL_PROJECT_ID ? text("临时任务", "Temporary tasks") : project.name,
@@ -1929,7 +2017,9 @@ export function App() {
     task: Pick<Task, "identifier" | "projectId">,
     stage?: UnifiedWorkflowStage,
   ) {
-    const fullTask = tasksRef.current.find((candidate) => candidate.identifier === task.identifier);
+    const fullTask = tasksRef.current.find((candidate) => candidate.identifier === task.identifier)
+      ?? dashboardScopeTasks?.tasks.find((candidate) => candidate.identifier === task.identifier)
+      ?? null;
     if (fullTask) markTaskRead(fullTask);
     const currentIssue = readIssueIdentifier(window.location.search);
     if (!currentIssue) detailSourceProjectIdRef.current = selectedProjectId;
@@ -3124,7 +3214,7 @@ export function App() {
       ...taskToDraft(snapshot),
       ...(assigneeTarget ? { assigneeTarget } : {}),
     });
-    setTasks((tasks) => sortTasks(tasks.map((task) => task.id === restored.id ? restored : task)));
+    mapTasksEverywhere((tasks) => sortTasks(tasks.map((task) => task.id === restored.id ? restored : task)));
   }
 
   useEffect(() => {
@@ -3392,7 +3482,6 @@ export function App() {
 
   // The VM overview only projects vm_pmo_review_video runs, so subjects using a
   // ZIP package template also need the general dashboard to show their work.
-  const feishuProjectHasVmTasks = tasks.some(isVmPackageTask);
   const feishuProjectHasPackageTasks = tasks.some((task) => (
     Boolean(task.feishuPackageSnapshot?.workflowTemplate) && !isVmPackageTask(task)
   ));
@@ -3644,7 +3733,7 @@ export function App() {
     }
     if (!projectRequestIsCurrent(projectId, subjectKey, requestGeneration)) return;
     relationUpdates.set(saved.id, saved);
-    setTasks((current) => sortTasks([
+    mapTasksEverywhere((current) => sortTasks([
       ...current.filter((task) => !relationUpdates.has(task.id)),
       ...relationUpdates.values(),
     ]));
@@ -3694,7 +3783,7 @@ export function App() {
           }
         }
         await archiveTaskRequest(current);
-        setTasks((tasks) => sortTasks([
+        mapTasksEverywhere((tasks) => sortTasks([
           ...tasks.filter((task) => task.id !== saved.id && !restoredRelations.has(task.id)),
           ...[...restoredRelations.values()].filter((task) => task.id !== saved.id),
         ]));
@@ -3776,7 +3865,7 @@ export function App() {
     setActionError(null);
     movingTaskRef.current = task.id;
     setMovingTaskId(task.id);
-    setTasks((current) => sortTasks(current.map((candidate) =>
+    mapTasksEverywhere((current) => sortTasks(current.map((candidate) =>
       candidate.id === task.id ? { ...candidate, status, sortOrder } : candidate,
     )));
 
@@ -3791,7 +3880,7 @@ export function App() {
           ...current.filter((thread) => thread.id !== execution.thread.id),
         ]);
       }
-      setTasks((current) => sortTasks(current.map((candidate) =>
+      mapTasksEverywhere((current) => sortTasks(current.map((candidate) =>
         candidate.id === moved.id ? moved : candidate,
       )));
       const message = task.status === status
@@ -3804,10 +3893,10 @@ export function App() {
         const candidate = tasksRef.current.find((current) => current.id === moved.id);
         const current = candidate && candidate.version >= moved.version ? candidate : moved;
         const restored = await moveTaskRequest(current, previous.status, previous.sortOrder);
-        setTasks((tasks) => sortTasks(tasks.map((item) => item.id === restored.id ? restored : item)));
+        mapTasksEverywhere((tasks) => sortTasks(tasks.map((item) => item.id === restored.id ? restored : item)));
       });
     } catch (error) {
-      setTasks((current) => sortTasks(current.map((candidate) =>
+      mapTasksEverywhere((current) => sortTasks(current.map((candidate) =>
         candidate.id === previous.id ? previous : candidate,
       )));
       setActionError(error instanceof ApiError && error.code === "VERSION_CONFLICT"
@@ -3881,7 +3970,7 @@ export function App() {
       ? [...task.participants, optimisticAssignee]
       : task.participants;
     setActionError(null);
-    setTasks((current) => current.map((candidate) =>
+    mapTasksEverywhere((current) => current.map((candidate) =>
       candidate.id === task.id
         ? { ...candidate, ...taskChanges, assignee: optimisticAssignee, participants: optimisticParticipants }
         : candidate,
@@ -3889,7 +3978,7 @@ export function App() {
 
     try {
       const updated = await updateTaskRequest(task, { ...taskToDraft(task), ...changes });
-      setTasks((current) => sortTasks(current.map((candidate) =>
+      mapTasksEverywhere((current) => sortTasks(current.map((candidate) =>
         candidate.id === updated.id ? updated : candidate,
       )));
       const previousAssigneeTarget = assigneeTargetForActor(previous.assignee, currentUser);
@@ -3901,7 +3990,7 @@ export function App() {
       }
       return updated;
     } catch (error) {
-      setTasks((current) => sortTasks(current.map((candidate) =>
+      mapTasksEverywhere((current) => sortTasks(current.map((candidate) =>
         candidate.id === previous.id ? previous : candidate,
       )));
       setActionError(error instanceof ApiError && error.code === "VERSION_CONFLICT"
@@ -3928,14 +4017,22 @@ export function App() {
     }
   }
 
-  async function removeProjectLabel(label: string) {
+  async function removeProjectLabel(label: string, projectId = selectedProjectId) {
     setActionError(null);
     try {
-      const project = await deleteProjectLabelRequest(selectedProjectId, label);
+      const project = await deleteProjectLabelRequest(projectId, label);
       setProjects((current) => current.map((candidate) => (
         candidate.id === project.id ? project : candidate
       )));
       await refreshTasks(taskScopeProjectId, { quiet: true });
+      if (projectId !== selectedProjectId && dashboardPackageProjectIds?.includes(projectId)) {
+        const refreshed = await listTasks(projectId);
+        setDashboardScopeTasks((current) => {
+          if (current === null) return null;
+          const others = current.tasks.filter((candidate) => candidate.projectId !== projectId);
+          return { ...current, tasks: sortTasks([...others, ...refreshed]) };
+        });
+      }
     } catch (error) {
       setActionError(errorMessage(error));
       throw error;
@@ -3968,7 +4065,7 @@ export function App() {
     setActionError(null);
     try {
       const response = await startTaskWithCodex(task);
-      setTasks((current) => sortTasks(current.map((candidate) => (
+      mapTasksEverywhere((current) => sortTasks(current.map((candidate) => (
         candidate.id === response.task.id ? response.task : candidate
       ))));
       setAiThreads((current) => [
@@ -3998,7 +4095,7 @@ export function App() {
       const result = action === "add"
         ? await addTaskRelation(task, type, relatedTaskId, undefined, origin)
         : await removeTaskRelation(task, type, relatedTaskId, undefined, origin);
-      setTasks((current) => sortTasks(current.map((candidate) => {
+      mapTasksEverywhere((current) => sortTasks(current.map((candidate) => {
         if (candidate.id === result.task.id) return result.task;
         if (candidate.id === result.relatedTask.id) return result.relatedTask;
         return candidate;
@@ -4029,7 +4126,7 @@ export function App() {
         developmentContext: null,
       });
       if (!projectRequestIsCurrent(projectId, subjectKey, requestGeneration)) return;
-      setTasks((current) => sortTasks([...current, duplicated]));
+      mapTasksEverywhere((current) => sortTasks([...current, duplicated]));
       pushUndo(text(
         `${duplicated.identifier} 副本已创建。`,
         `${duplicated.identifier} copy was created.`,
@@ -4037,7 +4134,7 @@ export function App() {
         const candidate = tasksRef.current.find((current) => current.id === duplicated.id);
         const current = candidate && candidate.version >= duplicated.version ? candidate : duplicated;
         await archiveTaskRequest(current);
-        setTasks((tasks) => tasks.filter((item) => item.id !== duplicated.id));
+        mapTasksEverywhere((tasks) => tasks.filter((item) => item.id !== duplicated.id));
       });
     } catch (error) {
       if (projectRequestIsCurrent(projectId, subjectKey, requestGeneration)) {
@@ -4050,15 +4147,21 @@ export function App() {
     setActionError(null);
     try {
       const archived = await archiveTaskRequest(task);
-      setTasks((current) => current.filter((candidate) => candidate.id !== task.id));
+      mapTasksEverywhere((current) => current.filter((candidate) => candidate.id !== task.id));
       setArchivedTasks((current) => sortTasks([
         ...current.filter((candidate) => candidate.id !== archived.id),
         archived,
       ]));
+      setDashboardScopeArchivedTasks((current) => sortTasks([
+        ...current.filter((candidate) => candidate.id !== archived.id),
+        archived,
+      ]));
+      setVmOverviewRevision((current) => current + 1);
       pushUndo(text(`${task.identifier} 已归档。`, `${task.identifier} was archived.`), async () => {
         const restored = await restoreTaskRequest(archived);
         setArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
-        setTasks((current) => sortTasks([
+        setDashboardScopeArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
+        mapTasksEverywhere((current) => sortTasks([
           ...current.filter((candidate) => candidate.id !== restored.id),
           restored,
         ]));
@@ -4080,7 +4183,8 @@ export function App() {
     try {
       const restored = await restoreTaskRequest(task);
       setArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
-      setTasks((current) => sortTasks([
+      setDashboardScopeArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
+      mapTasksEverywhere((current) => sortTasks([
         ...current.filter((candidate) => candidate.id !== restored.id),
         restored,
       ]));
@@ -4116,8 +4220,12 @@ export function App() {
         ? await archiveTaskRequest(task)
         : task;
       if (task.archivedAt === null) {
-        setTasks((current) => current.filter((candidate) => candidate.id !== task.id));
+        mapTasksEverywhere((current) => current.filter((candidate) => candidate.id !== task.id));
         setArchivedTasks((current) => sortTasks([
+          ...current.filter((candidate) => candidate.id !== archived.id),
+          archived,
+        ]));
+        setDashboardScopeArchivedTasks((current) => sortTasks([
           ...current.filter((candidate) => candidate.id !== archived.id),
           archived,
         ]));
@@ -4125,6 +4233,13 @@ export function App() {
       }
       await deleteArchivedTaskRequest(archived);
       setArchivedTasks((current) => current.filter((candidate) => candidate.id !== archived.id));
+      // The shared dashboard lists several subjects' tasks; drop a deleted task
+      // from that snapshot right away instead of waiting for the next poll.
+      setDashboardScopeTasks((current) => (current === null
+        ? null
+        : { ...current, tasks: current.tasks.filter((candidate) => candidate.id !== archived.id) }));
+      setDashboardScopeArchivedTasks((current) => current.filter((candidate) => candidate.id !== archived.id));
+      setVmOverviewRevision((current) => current + 1);
       setPendingArchivedTaskDelete(null);
       setAnnouncement(text(
         `${task.identifier} 已永久删除。`,
@@ -4244,8 +4359,12 @@ export function App() {
     await runBulk(selected, async (task) => {
       const archived = await archiveTaskRequest(latestTask(task));
       archivedList.push(archived);
-      setTasks((current) => current.filter((candidate) => candidate.id !== task.id));
+      mapTasksEverywhere((current) => current.filter((candidate) => candidate.id !== task.id));
       setArchivedTasks((current) => sortTasks([
+        ...current.filter((candidate) => candidate.id !== archived.id),
+        archived,
+      ]));
+      setDashboardScopeArchivedTasks((current) => sortTasks([
         ...current.filter((candidate) => candidate.id !== archived.id),
         archived,
       ]));
@@ -4258,7 +4377,8 @@ export function App() {
         for (const archived of archivedList) {
           const restored = await restoreTaskRequest(archived);
           setArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
-          setTasks((current) => sortTasks([
+          setDashboardScopeArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
+          mapTasksEverywhere((current) => sortTasks([
             ...current.filter((candidate) => candidate.id !== restored.id),
             restored,
           ]));
@@ -4271,7 +4391,8 @@ export function App() {
     await runBulk(selected, async (task) => {
       const restored = await restoreTaskRequest(task);
       setArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
-      setTasks((current) => sortTasks([
+      setDashboardScopeArchivedTasks((current) => current.filter((candidate) => candidate.id !== restored.id));
+      mapTasksEverywhere((current) => sortTasks([
         ...current.filter((candidate) => candidate.id !== restored.id),
         restored,
       ]));
@@ -4286,14 +4407,22 @@ export function App() {
         ? await archiveTaskRequest(latestTask(task))
         : task;
       if (task.archivedAt === null) {
-        setTasks((current) => current.filter((candidate) => candidate.id !== task.id));
+        mapTasksEverywhere((current) => current.filter((candidate) => candidate.id !== task.id));
         setArchivedTasks((current) => sortTasks([
+          ...current.filter((candidate) => candidate.id !== archived.id),
+          archived,
+        ]));
+        setDashboardScopeArchivedTasks((current) => sortTasks([
           ...current.filter((candidate) => candidate.id !== archived.id),
           archived,
         ]));
       }
       await deleteArchivedTaskRequest(archived);
       setArchivedTasks((current) => current.filter((candidate) => candidate.id !== archived.id));
+      setDashboardScopeTasks((current) => (current === null
+        ? null
+        : { ...current, tasks: current.tasks.filter((candidate) => candidate.id !== archived.id) }));
+      setDashboardScopeArchivedTasks((current) => current.filter((candidate) => candidate.id !== archived.id));
     }, { zh: "永久删除", en: "Deleted" });
     setPendingBulkDelete(null);
   }
@@ -5000,6 +5129,8 @@ export function App() {
         <LocalRealtimeSync
           selectedProjectId={taskScopeProjectId}
           detailTaskId={detailTaskId}
+          detailProjectId={detailTask?.projectId ?? null}
+          refreshDashboardScope={refreshDashboardScope}
           refreshProjectList={refreshProjectList}
           refreshTasks={refreshTasks}
           refreshArtifactUploads={refreshArtifactUploads}
@@ -5527,16 +5658,16 @@ export function App() {
           <TaskDetail
             key={detailTask.id}
             task={detailTask}
-            tasks={tasks.filter((task) => task.projectId === detailTask.projectId)}
-            referenceTasks={referenceTasks.filter((task) => task.projectId === detailTask.projectId)}
+            tasks={detailTaskScopeTasks}
+            referenceTasks={detailTaskReferenceTasks}
             currentUser={currentUser}
-            availableLabels={availableLabels}
+            availableLabels={detailAvailableLabels}
             developmentScan={developmentScan}
             developmentScanLoading={developmentScanLoading}
             commentsRevision={commentsRevision}
             attachmentsRevision={attachmentsRevision}
-            onCreateLabel={persistProjectLabel}
-            onDeleteLabel={removeProjectLabel}
+            onCreateLabel={(label) => persistProjectLabel(label, detailTask.projectId)}
+            onDeleteLabel={(label) => removeProjectLabel(label, detailTask.projectId)}
             onUpdate={(current, changes) => updateTaskProperties(current, changes)}
             onOpenTask={openTaskDetail}
             onAddRelation={(current, type, relatedTaskId, origin) => (
@@ -5605,10 +5736,17 @@ export function App() {
           />
         ) : boardView === "dashboard" && isSelectedFeishuProject && !feishuProjectHasPackageTasks ? (
           <VmOverviewDashboard
-            key={selectedProjectId}
-            projectId={selectedProjectId}
-            tasks={tasks}
+            key={dashboardPackageProjectIdsKey || selectedProjectId}
+            projectId={
+              dashboardPackageProjectIds && dashboardPackageProjectIds.length > 1
+                ? dashboardPackageProjectIds
+                : selectedProjectId
+            }
+            tasks={dashboardTaskList}
+            subjectLabels={feishuSubjectLabels}
             onOpenTask={openTaskDetail}
+            onDeleteTask={requestArchivedTaskDelete}
+            refreshKey={vmOverviewRevision}
           />
         ) : boardView === "dashboard" && isSelectedFeishuProject ? (
           <div className="dashboard-with-vm-overview">
@@ -5621,11 +5759,18 @@ export function App() {
               onOpenConversation={openTaskConversation}
             />
             <VmOverviewDashboard
-              key={`vm-${selectedProjectId}`}
-              projectId={selectedProjectId}
-              tasks={tasks}
+              key={`vm-${dashboardPackageProjectIdsKey || selectedProjectId}`}
+              projectId={
+                dashboardPackageProjectIds && dashboardPackageProjectIds.length > 1
+                  ? dashboardPackageProjectIds
+                  : selectedProjectId
+              }
+              tasks={dashboardTaskList}
+              subjectLabels={feishuSubjectLabels}
               onOpenTask={openTaskDetail}
-              healthOnly={!feishuProjectHasVmTasks}
+              onDeleteTask={requestArchivedTaskDelete}
+              refreshKey={vmOverviewRevision}
+              healthOnly={!dashboardTaskList.some(isVmPackageTask)}
             />
           </div>
         ) : boardView === "dashboard" && (selectedProject || isAllProjects) ? (
@@ -5660,7 +5805,6 @@ export function App() {
                 onOpenTask={openTaskDetail}
                 onUpdate={updateTaskProperties}
                 onArchiveTask={(task) => void archiveTask(task)}
-                onRestoreTask={(task) => void restoreArchivedTask(task)}
                 onDeleteTask={requestArchivedTaskDelete}
                 onCreateLabel={persistProjectLabel}
                 onOpenConversation={openTaskConversation}

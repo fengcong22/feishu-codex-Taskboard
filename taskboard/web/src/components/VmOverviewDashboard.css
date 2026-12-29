@@ -115,13 +115,17 @@
 .vm-failure-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   width: 100%;
   min-width: 0;
-  padding: 11px 16px;
-  border: 0;
   border-bottom: .5px solid var(--border);
+}
+
+.vm-failure-row {
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-inline: 0;
+  border-top: 0;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -131,6 +135,41 @@
 
 .vm-attention-row:hover,
 .vm-failure-row:hover { background: var(--surface-hover, color-mix(in srgb, var(--text-primary) 4%, transparent)); }
+
+/* The row's open action fills the space; delete and meta stay at the end. */
+.vm-row-open {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  padding: 11px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vm-attention-row .vm-attention-meta { padding-inline: 0 4px; }
+
+.vm-row-delete {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-inline-end: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.vm-row-delete:hover { background: color-mix(in srgb, var(--status-blocked) 12%, transparent); color: var(--status-blocked); }
 
 .vm-attention-copy,
 .vm-failure-copy {

@@ -131,6 +131,60 @@ describe("VmOverviewDashboard", () => {
     renderDashboard();
     await waitFor(() => expect(screen.getAllByText("VM_SOMETHING_NEW").length).toBeGreaterThan(0));
   });
+
+  it("asks for every subject of a shared package and labels which subject a row came from", async () => {
+    const otherProject = "feishu_project_geo";
+    body = overview({
+      projectId: null,
+      projectIds: [PROJECT, otherProject],
+      attention: [attentionTask({ taskId: "task_geo", projectId: otherProject, title: "VM rec_009 剪辑", subjectKey: "bas:tbl_geo" })],
+    });
+    const geoTask = { ...task("task_geo", "VM rec_009 剪辑"), projectId: otherProject };
+    const onOpen = vi.fn();
+    render(
+      <TaskboardLanguageProvider language="zh">
+        <VmOverviewDashboard
+          projectId={[PROJECT, otherProject]}
+          tasks={[task("task_blocked", "VM rec_001 剪辑"), geoTask]}
+          subjectLabels={{ "bas:tbl": "从小学化学", "bas:tbl_geo": "从小学地理" }}
+          onOpenTask={onOpen}
+        />
+      </TaskboardLanguageProvider>,
+    );
+    const panel = (await screen.findByText("需要你处理")).closest("section")!;
+    expect(within(panel).getByText("从小学地理 · 语音词对齐不确定，可重做规划")).toBeTruthy();
+    expect(requests[0]).toContain("projectIds=feishu_project%2Cfeishu_project_geo");
+    expect(requests[0]).not.toContain("projectId=");
+    // A task from the other subject is still found and opened.
+    fireEvent.click(within(panel).getByText("VM rec_009 剪辑"));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "task_geo" }));
+  });
+
+  it("asks to permanently delete a stuck task without opening its details", async () => {
+    const onOpen = vi.fn();
+    const onDelete = vi.fn();
+    const blocked = task("task_blocked", "VM rec_001 剪辑");
+    render(
+      <TaskboardLanguageProvider language="zh">
+        <VmOverviewDashboard
+          projectId={PROJECT}
+          tasks={[blocked]}
+          onOpenTask={onOpen}
+          onDeleteTask={onDelete}
+        />
+      </TaskboardLanguageProvider>,
+    );
+    const panel = (await screen.findByText("需要你处理")).closest("section")!;
+    fireEvent.click(within(panel).getByRole("button", { name: "永久删除 VM rec_001 剪辑" }));
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(blocked);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("hides the delete button when the caller cannot delete tasks", async () => {
+    renderDashboard();
+    const panel = (await screen.findByText("需要你处理")).closest("section")!;
+    expect(within(panel).queryByRole("button", { name: /永久删除/ })).toBeNull();
+  });
 });
 
 function health(overrides: Partial<NonNullable<VmOverview["linkHealth"]>> = {}): NonNullable<VmOverview["linkHealth"]> {

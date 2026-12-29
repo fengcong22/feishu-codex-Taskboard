@@ -8,7 +8,7 @@ import {
   normalizeDeliveryConfig,
   validateDeliveryConfig,
 } from "../shared/feishu-delivery-config.mjs";
-import { isEditPackageTemplate, normalizePackageOptions } from "../shared/feishu-package-options.mjs";
+import { isEditPackageTemplate, normalizePackageOptions, strengthItemsFor } from "../shared/feishu-package-options.mjs";
 import { normalizePackageWorkflowTemplate } from "../shared/feishu-package-workflow.mjs";
 import {
   STAGE_IDS,
@@ -98,6 +98,8 @@ export const DOCUMENT_WRITEBACK_INPUT = "document_writeback_anchor";
 export const DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT = "document_writeback_insert_after";
 /** The package can cut an initial draft without review comments (stages.initial.reviewSource none). */
 export const DRAFT_REVIEW_NONE_INPUT = "draft_review_none";
+/** The package understands the six switchable parts of edit intensity (packageOptions.strengthItems). */
+export const EDIT_STRENGTH_ITEMS_INPUT = "edit_strength_items";
 
 /**
  * An initial draft without review comments needs a document_edit_zip package that declares it can
@@ -109,6 +111,28 @@ function assertReviewSourceNoneSupported(subject, template, supported) {
     throw new ApiError(409, "REVIEW_SOURCE_NONE_UNSUPPORTED", "当前剪辑包版本不支持初稿不读剪辑意见",
       { path: "stages.initial.reviewSource" });
   }
+}
+/** The six intensity switches need a document_edit_zip package that declares them. */
+function assertStrengthItemsSupported(subject, template, supported) {
+  const options = subject?.packageOptions;
+  if (!options) return;
+  const items = options.strengthItems;
+  if (isEditPackageTemplate(template) && supported) {
+    // An older subject that only names a level is converted to the six switches that level stands
+    // for, now that the package declares it can take them.
+    if (!items && options.strength) options.strengthItems = strengthItemsFor(options.strength);
+    return;
+  }
+  if (!items) return;
+  // An older subject converted from its level alone is not a subject that asked for the six
+  // switches: keep its level and drop the derived switches rather than refuse the save.
+  if (isEditPackageTemplate(template) && options.strength
+    && JSON.stringify(items) === JSON.stringify(strengthItemsFor(options.strength))) {
+    delete options.strengthItems;
+    return;
+  }
+  throw new ApiError(409, "STRENGTH_ITEMS_UNSUPPORTED", "当前剪辑包版本不支持剪辑强度分项",
+    { path: "packageOptions.strengthItems" });
 }
 const STAGE_LABELS = { initial: "初稿", first_review: "初审修改", final_review: "终审修改" };
 
@@ -1504,8 +1528,11 @@ export function validateSubjectConfig(value, { projectLegacyTrigger = false, all
   // store, which knows the package. A cleared value (null) removes the options.
   if (value.packageOptions === null) delete value.packageOptions;
   else if (Object.hasOwn(value, "packageOptions")) {
+    // Older subjects that only name a level are converted to the six switches by the store only
+    // when the package declares edit_strength_items, so an unsupported package never receives them.
     try {
-      value.packageOptions = normalizePackageOptions(value.packageOptions, { requireComplete: value.lifecycle === "enabled" });
+      value.packageOptions = normalizePackageOptions(value.packageOptions,
+        { requireComplete: value.lifecycle === "enabled" });
     } catch (error) { throw packageOptionsError(error); }
   }
   return value;
@@ -1520,7 +1547,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
   /** Whether the registered package declares it writes the review document under a named heading. */
   async function documentWritebackSupport(alias) {
     if (typeof packageInputs !== "function" || typeof alias !== "string" || !alias.trim()) {
-      return { supported: false, insertAfterSupported: false, reviewNoneSupported: false };
+      return { supported: false, insertAfterSupported: false, reviewNoneSupported: false, strengthItemsSupported: false };
     }
     const inputs = await packageInputs(alias);
     const list = Array.isArray(inputs) ? inputs : [];
@@ -1528,6 +1555,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
       supported: list.includes(DOCUMENT_WRITEBACK_INPUT),
       insertAfterSupported: list.includes(DOCUMENT_WRITEBACK_INSERT_AFTER_INPUT),
       reviewNoneSupported: list.includes(DRAFT_REVIEW_NONE_INPUT),
+      strengthItemsSupported: list.includes(EDIT_STRENGTH_ITEMS_INPUT),
     };
   }
   async function templateForAlias(alias) {
@@ -2165,6 +2193,8 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
               const support = await documentWritebackSupport(subject.packageRoute?.packageAlias);
               assertReviewSourceNoneSupported(subject, template, support.reviewNoneSupported);
             }
+            assertStrengthItemsSupported(subject, template,
+              (await documentWritebackSupport(subject.packageRoute?.packageAlias)).strengthItemsSupported);
           } catch (error) {
             throw new ApiError(400, error.code, `${subject.tableName}: ${error.message}`, {
               path: `bases.${base.baseToken}.subjects.${subject.tableId}.${error.details?.path ?? "packageOptions"}`,
@@ -2361,6 +2391,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         const next = profileSubject(subject, config, packageAlias, { checkMetadata: true });
         assertPackageOptionsForTemplate(next, template);
         assertReviewSourceNoneSupported(next, template, profileSupport.reviewNoneSupported);
+        assertStrengthItemsSupported(next, template, profileSupport.strengthItemsSupported);
         assertStrictPhasedAttachments(next, { allowIncompleteBindings: true });
         assertDeliveryConfiguration(next, "draft");
         const saved = writeProfile(subject, packageAlias, packageProfileConfig(next));
@@ -2587,6 +2618,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         const next = validate(merged, { projectLegacyTrigger: Object.hasOwn(rawChanges, "stages"), allowIncompleteBindings: true });
         assertPackageOptionsForTemplate(next, patchTemplate);
         assertReviewSourceNoneSupported(next, patchTemplate, patchSupport.reviewNoneSupported);
+        assertStrengthItemsSupported(next, patchTemplate, patchSupport.strengthItemsSupported);
         assertStrictPhasedAttachments(next, { allowIncompleteBindings: true });
         assertDeliveryConfiguration(next, "draft");
         db.prepare("UPDATE feishu_subjects SET lifecycle='draft', config_version=?, config_json=?, display_enabled=?, updated_at=? WHERE subject_key=?")
@@ -2727,7 +2759,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
     if (profile) checkProfileRevision(profile, profileRequest.expectedRevision, { requireSaved: true });
     const currentConfig = profile ? profileSubject(currentSubject, profile.config, profileRequest.packageAlias) : currentSubject;
     let activationTemplate = null;
-    let writebackSupport = { supported: false, insertAfterSupported: false, reviewNoneSupported: false };
+    let writebackSupport = { supported: false, insertAfterSupported: false, reviewNoneSupported: false, strengthItemsSupported: false };
     // The package-declared ZIP directory frozen into this activation, if any.
     let packageSourceDirectory = null;
     if (lifecycle === "enabled") {
@@ -2743,6 +2775,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
       assertDocumentWritebackForActivation(currentConfig, activationTemplate,
         writebackSupport.supported, writebackSupport.insertAfterSupported);
       assertReviewSourceNoneSupported(currentConfig, activationTemplate, writebackSupport.reviewNoneSupported);
+      assertStrengthItemsSupported(currentConfig, activationTemplate, writebackSupport.strengthItemsSupported);
       assertStrictPhasedAttachments(currentConfig);
       assertPhasedNamingField(currentConfig);
       assertTriggerMetadata(currentConfig);
@@ -2809,6 +2842,7 @@ export function createFeishuWorkflowStore({ database, validateConfig = null, pac
         assertDocumentWritebackForActivation(next, activationTemplate,
           writebackSupport.supported, writebackSupport.insertAfterSupported);
         assertReviewSourceNoneSupported(next, activationTemplate, writebackSupport.reviewNoneSupported);
+        assertStrengthItemsSupported(next, activationTemplate, writebackSupport.strengthItemsSupported);
         assertDeliveryConfiguration(next, "activation");
       }
       if (typeof syncSubject === "function") {

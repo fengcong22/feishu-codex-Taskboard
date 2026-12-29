@@ -123,8 +123,8 @@ function response(alias = "slicing"): PackageBoardResponse {
 type MountActions = {
   onArchiveTask: (task: Task) => void;
   onDeleteTask: (task: Task) => void;
-  onRestoreTask?: (task: Task) => void;
   historicalTasks?: Task[];
+  boardTasks?: Task[];
 };
 
 function mount(actions: MountActions = { onArchiveTask: vi.fn(), onDeleteTask: vi.fn() }) {
@@ -134,7 +134,7 @@ function mount(actions: MountActions = { onArchiveTask: vi.fn(), onDeleteTask: v
         projectId="project"
         subjectKey={subjectKey}
         activePackageAlias="slicing"
-        tasks={tasks}
+        tasks={actions.boardTasks ?? tasks}
         refreshKey={0}
         presentations={{}}
         now={Date.now()}
@@ -299,82 +299,32 @@ it("saves labels and custom views only in the selected package settings", async 
   ).toBeTruthy();
 });
 
-it("keeps a wrongly archived task recoverable behind a collapsed section", async () => {
-  const archivedTask = {
-    id: "archived-task",
-    identifier: "VM-7",
-    title: "误归档的第七轮",
-    status: "todo",
-    archivedAt: "2026-11-18T02:00:00Z",
-    feishuOrigin: { source: "feishu-base", subjectKey, packageAlias: "slicing", recordId: "record-7" },
-    feishuPackageSnapshot: { workflowTemplate: template },
+it("lets a person delete an earlier round of the same record from the history list", async () => {
+  const current = {
+    ...tasks[0],
+    id: "vm-current",
+    identifier: "VM-9",
+    createdAt: "2026-10-20T00:00:00Z",
+    feishuOrigin: { ...tasks[0].feishuOrigin, recordId: "record-9" },
   } as Task;
-  const onRestoreTask = vi.fn();
-  mount({
-    onArchiveTask: vi.fn(),
-    onDeleteTask: vi.fn(),
-    onRestoreTask,
-    historicalTasks: [archivedTask],
-  });
-  const toggle = await screen.findByRole("button", { name: "已归档 (1)" });
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  // Collapsed by default: the board itself stays about live work.
-  expect(screen.queryByText(/误归档的第七轮/)).toBeNull();
-
-  fireEvent.click(toggle);
-  const restore = await screen.findByRole("button", { name: "恢复" });
-  fireEvent.click(restore);
-  expect(onRestoreTask).toHaveBeenCalledExactlyOnceWith(archivedTask);
-});
-
-it("does not list archived tasks belonging to another package", async () => {
-  const otherPackage = {
-    id: "other-archived",
+  const earlier = {
+    ...tasks[0],
+    id: "vm-earlier",
     identifier: "VM-8",
-    title: "别的包的历史",
-    status: "todo",
-    archivedAt: "2026-11-18T02:00:00Z",
-    feishuOrigin: { source: "feishu-base", subjectKey, packageAlias: "lite", recordId: "record-8" },
-    feishuPackageSnapshot: { workflowTemplate: { id: "document_draft_zip", version: 1 } },
+    title: "上一轮成片",
+    createdAt: "2026-10-19T00:00:00Z",
+    feishuOrigin: { ...tasks[0].feishuOrigin, recordId: "record-9" },
   } as Task;
+  const onDeleteTask = vi.fn();
   mount({
     onArchiveTask: vi.fn(),
-    onDeleteTask: vi.fn(),
-    onRestoreTask: vi.fn(),
-    historicalTasks: [otherPackage],
+    onDeleteTask,
+    boardTasks: [current, earlier],
   });
-  await screen.findByText("VM video");
-  // Restoring must never reach another package's history, so there is no entry.
-  expect(screen.queryByRole("button", { name: /已归档/ })).toBeNull();
-  expect(screen.queryByText(/别的包的历史/)).toBeNull();
-});
-
-it("explains a disabled package instead of letting a restore fail after the click", async () => {
-  vi.mocked(api.listFeishuPackages).mockResolvedValue([
-    { alias: "slicing", name: "Slicing", state: "disabled", workflowTemplate: template },
-  ] as Awaited<ReturnType<typeof api.listFeishuPackages>>);
-  const archivedTask = {
-    id: "archived-task",
-    identifier: "VM-7",
-    title: "误归档的第七轮",
-    status: "todo",
-    archivedAt: "2026-11-18T02:00:00Z",
-    feishuOrigin: { source: "feishu-base", subjectKey, packageAlias: "slicing", recordId: "record-7" },
-    feishuPackageSnapshot: { workflowTemplate: template },
-  } as Task;
-  const onRestoreTask = vi.fn();
-  mount({
-    onArchiveTask: vi.fn(),
-    onDeleteTask: vi.fn(),
-    onRestoreTask,
-    historicalTasks: [archivedTask],
-  });
-  fireEvent.click(await screen.findByRole("button", { name: "已归档 (1)" }));
-  const restore = await screen.findByRole("button", { name: "恢复" });
-  expect((restore as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByText(/该剪辑包当前未启用，恢复会被拒绝/)).toBeTruthy();
-  fireEvent.click(restore);
-  expect(onRestoreTask).not.toHaveBeenCalled();
+  const toggle = await screen.findByRole("button", { name: /历史轮次/ });
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByRole("button", { name: "永久删除 VM-8" }));
+  expect(onDeleteTask).toHaveBeenCalledExactlyOnceWith(earlier);
 });
 
 it("lets bulk mode select every card in the needs-attention column at once", async () => {
@@ -421,4 +371,131 @@ it("lets bulk mode select every card in the needs-attention column at once", asy
   const attention = await screen.findByRole("region", { name: "需要处理" });
   fireEvent.click(within(attention).getByRole("checkbox", { name: "全选本列" }));
   expect(setMany).toHaveBeenCalledExactlyOnceWith(["vm-task"], true);
+});
+
+it("gives the VM board the same column headers, empty state, and layout controls as the ZIP board", async () => {
+  mount();
+  const review = await screen.findByRole("region", { name: "等待飞书审核" });
+  expect(within(review).getByText("成片已交付，等待飞书审核。")).toBeTruthy();
+  expect(within(review).getByText("1 个任务")).toBeTruthy();
+  expect(review.querySelector(".unified-workflow-column-icon")).toBeTruthy();
+
+  const completed = screen.getByRole("region", { name: "已完成" });
+  expect(within(completed).getByText("暂无任务")).toBeTruthy();
+
+  const layout = screen.getByLabelText("看板布局");
+  const columnWidth = within(layout).getByLabelText("列宽") as HTMLSelectElement;
+  expect(columnWidth.value).toBe("standard");
+  fireEvent.change(columnWidth, { target: { value: "narrow" } });
+  expect(columnWidth.value).toBe("narrow");
+
+  await waitFor(() => {
+    const key = Object.keys(localStorage).find(
+      (item) => item.startsWith("taskboard.unified-board.layout.v1:") && item.includes("vm%3Aslicing"),
+    );
+    expect(key).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(key!) ?? "{}").columnWidthPreset).toBe("narrow");
+  });
+  const grid = document.querySelector(".unified-workflow-board--vm .unified-workflow-board-grid") as HTMLElement;
+  expect(grid.style.getPropertyValue("--unified-column-width")).toBe("280px");
+
+  fireEvent.click(within(layout).getByRole("button", { name: "恢复默认布局" }));
+  expect(columnWidth.value).toBe("standard");
+  expect(grid.style.getPropertyValue("--unified-column-width")).toBe("340px");
+});
+
+
+function pointer(target: Element, type: string, clientX: number, clientY: number, pointerId = 1) {
+  const event = new MouseEvent(type, { bubbles: true, clientX, clientY, button: 0 });
+  Object.defineProperties(event, { pointerId: { value: pointerId }, isPrimary: { value: true } });
+  fireEvent(target, event);
+}
+
+function vmBoardElements() {
+  const board = document.querySelector(".unified-workflow-board--vm .unified-workflow-board-scroll");
+  const column = document.querySelector(".unified-workflow-board--vm .unified-workflow-column");
+  const list = column?.querySelector(".unified-workflow-column-list");
+  if (!(board instanceof HTMLElement) || !(column instanceof HTMLElement) || !(list instanceof HTMLElement)) {
+    throw new Error("Expected the VM board, a column, and its list");
+  }
+  Object.assign(column, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  return { board, column, list };
+}
+
+it("keeps archived tasks out of a duplicate VM footer; the shared Other tasks panel lists them", async () => {
+  mount({
+    onArchiveTask: vi.fn(),
+    onDeleteTask: vi.fn(),
+    historicalTasks: [
+      {
+        id: "archived-task",
+        identifier: "VM-7",
+        title: "误归档的第七轮",
+        status: "todo",
+        archivedAt: "2026-11-18T02:00:00Z",
+        feishuOrigin: { source: "feishu-base", subjectKey, packageAlias: "slicing", recordId: "record-7" },
+        feishuPackageSnapshot: { workflowTemplate: template },
+      } as Task,
+    ],
+  });
+  await screen.findByText("VM video");
+  expect(screen.queryByRole("button", { name: /已归档/ })).toBeNull();
+});
+
+it("pans the VM board and its columns by dragging blank space, like the ZIP board", async () => {
+  mount();
+  const review = await screen.findByRole("region", { name: "等待飞书审核" });
+  const { board, column, list } = vmBoardElements();
+  const header = column.querySelector(".unified-workflow-column-header") as HTMLElement;
+  expect(header).toBeTruthy();
+  board.scrollLeft = 200;
+  list.scrollTop = 120;
+  const boardSection = document.querySelector(".unified-workflow-board--vm") as HTMLElement;
+
+  // Dragging inside a column header moves the column vertically and the board horizontally.
+  pointer(header, "pointerdown", 300, 300);
+  pointer(header, "pointermove", 250, 260);
+  expect(boardSection.classList.contains("is-panning")).toBe(true);
+  expect(board.scrollLeft).toBe(250);
+  expect(list.scrollTop).toBe(160);
+  pointer(header, "pointerup", 250, 260);
+  expect(boardSection.classList.contains("is-panning")).toBe(false);
+
+  // Dragging the grid background pans the board horizontally.
+  pointer(board, "pointerdown", 400, 400);
+  pointer(board, "pointermove", 360, 400);
+  expect(board.scrollLeft).toBe(290);
+  pointer(board, "pointerup", 360, 400);
+
+  // Cards and interactive controls never start a pan.
+  const card = within(review).getByText("VM video");
+  pointer(card, "pointerdown", 300, 300);
+  pointer(card, "pointermove", 200, 200);
+  expect(board.scrollLeft).toBe(290);
+  expect(list.scrollTop).toBe(160);
+});
+
+it("remembers the VM board pan position per package view", async () => {
+  mount();
+  await screen.findByRole("region", { name: "等待飞书审核" });
+  const { board, column } = vmBoardElements();
+  const header = column.querySelector(".unified-workflow-column-header") as HTMLElement;
+  board.scrollLeft = 100;
+  pointer(header, "pointerdown", 300, 300);
+  pointer(header, "pointermove", 220, 300);
+  pointer(header, "pointerup", 220, 300);
+  // A real browser fires scroll when the pan changes scrollLeft.
+  fireEvent.scroll(board);
+
+  await waitFor(() => {
+    const key = Object.keys(localStorage).find(
+      (item) => item.startsWith("taskboard.unified-board.layout.v1:") && item.includes("vm%3Aslicing"),
+    );
+    expect(key).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(key!) ?? "{}").boardScrollLeft).toBe(180);
+  });
 });

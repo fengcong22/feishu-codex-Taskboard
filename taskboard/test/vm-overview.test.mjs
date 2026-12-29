@@ -205,6 +205,41 @@ test("overview rejects an invalid project scope instead of widening to every pro
     assert.throws(() => readVmOverview({ database, projectId: invalid }),
       error => error.status === 400 && error.code === "VM_OVERVIEW_SCOPE_INVALID");
   }
+  for (const invalid of [[], "project-a", [""], ["a/b"], [42], ["ok", "ok"]]) {
+    assert.throws(() => readVmOverview({ database, projectIds: invalid }),
+      error => error.status === 400 && error.code === "VM_OVERVIEW_SCOPE_INVALID");
+  }
+  assert.throws(() => readVmOverview({ database, projectId: "project-a", projectIds: ["project-b"] }),
+    error => error.status === 400 && error.code === "VM_OVERVIEW_SCOPE_INVALID");
+});
+
+test("overview aggregates every subject of a package into one shared scope", async t => {
+  const { database } = await fixture(t);
+  const chemistry = database.createProject({ id: "project-chemistry", name: "Chemistry", workspacePath: null });
+  const geography = database.createProject({ id: "project-geography", name: "Geography", workspacePath: null });
+  const elsewhere = database.createProject({ id: "project-elsewhere", name: "Elsewhere", workspacePath: null });
+  const blockedA = createTask(database, chemistry.id, { recordId: "rec_a", subjectKey: "bas_vm:tbl_chem" });
+  seedRun(database, blockedA, { state: "blocked", errorCode: "WORD_ALIGNMENT_UNRESOLVED" });
+  const editingB = createTask(database, geography.id, { recordId: "rec_b", subjectKey: "bas_vm:tbl_geo" });
+  seedRun(database, editingB, { state: "planning" });
+  const blockedC = createTask(database, elsewhere.id, { recordId: "rec_c", subjectKey: "bas_vm:tbl_other" });
+  seedRun(database, blockedC, { state: "blocked", errorCode: "VM_DOWNLOAD_FAILED" });
+
+  const shared = readVmOverview({ database, projectIds: [chemistry.id, geography.id] });
+  assert.equal(shared.projectId, null);
+  assert.deepEqual(shared.projectIds, [chemistry.id, geography.id]);
+  assert.equal(shared.kpis.activeRuns, 2);
+  assert.equal(shared.kpis.needsAttention, 1);
+  assert.deepEqual(shared.attention.map(item => item.taskId), [blockedA.id]);
+  assert.equal(shared.attention[0].subjectKey, "bas_vm:tbl_chem");
+
+  // A single project keeps its own id and never widens to its neighbours.
+  const single = readVmOverview({ database, projectId: geography.id });
+  assert.equal(single.projectId, geography.id);
+  assert.deepEqual(single.projectIds, [geography.id]);
+  assert.equal(single.kpis.needsAttention, 0);
+  assert.equal(single.attention.length, 0);
+  assert.equal(single.kpis.activeRuns, 1);
 });
 
 test("the loopback overview route rejects unknown query parameters and unsupported methods", async t => {
@@ -226,10 +261,23 @@ test("the loopback overview route rejects unknown query parameters and unsupport
   assert.ok(Array.isArray(ok.body.attention));
   assert.ok(Array.isArray(ok.body.funnel));
 
+  const shared = await call("/api/local/feishu/vm-overview?projectIds=a,b");
+  assert.equal(shared.status, 200);
+  assert.deepEqual(shared.body.projectIds, ["a", "b"]);
+  assert.equal(shared.body.projectId, null);
+  const single = await call("/api/local/feishu/vm-overview?projectId=a");
+  assert.equal(single.status, 200);
+  assert.equal(single.body.projectId, "a");
+
   for (const [target, options, status] of [
     ["/api/local/feishu/vm-overview?ignored=1", {}, 400],
     ["/api/local/feishu/vm-overview?projectId=a&projectId=b", {}, 400],
     ["/api/local/feishu/vm-overview?projectId=a%2Fb", {}, 400],
+    ["/api/local/feishu/vm-overview?projectId=a&projectIds=b", {}, 400],
+    ["/api/local/feishu/vm-overview?projectIds=", {}, 400],
+    ["/api/local/feishu/vm-overview?projectIds=a,a", {}, 400],
+    ["/api/local/feishu/vm-overview?projectIds=a%2Fb,c", {}, 400],
+    ["/api/local/feishu/vm-overview?projectIds=a&projectIds=b", {}, 400],
     ["/api/local/feishu/vm-overview", { method: "POST" }, 405],
     ["/api/local/feishu/vm-overview", { headers: { origin: "https://untrusted.example" } }, 403],
   ]) {

@@ -13,8 +13,11 @@ export function packageDashboardProjectIds(
 ): string[] {
   if (!current) return [selectedProjectId];
   const alias = current.activePackageAlias ?? current.packageRoute?.packageAlias ?? null;
+  // A subject whose main row is a draft can still have an enabled active version
+  // (activePackageAlias); it runs the package and belongs on the same dashboard.
   const enabled = subjects.filter((subject) => (
-    subject.displayEnabled && subject.lifecycle === "enabled"
+    subject.displayEnabled
+    && (subject.lifecycle === "enabled" || Boolean(subject.activePackageAlias))
   ));
   const matches = alias
     ? enabled.filter((subject) => (

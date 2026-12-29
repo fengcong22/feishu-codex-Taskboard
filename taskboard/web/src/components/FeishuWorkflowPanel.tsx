@@ -907,6 +907,9 @@ export function FeishuWorkflowPanel({
   // The package can cut an initial draft without review comments.
   const reviewNoneSupported = isEditWorkflow
     && Boolean((selectedPackage?.identity?.inputs ?? []).includes(DRAFT_REVIEW_NONE_INPUT));
+  // The package understands the six switchable parts of edit intensity.
+  const strengthItemsSupported = isEditWorkflow
+    && Boolean((selectedPackage?.identity?.inputs ?? []).includes("edit_strength_items"));
   const workflowUnknown = Boolean(workflowTemplate && !isVmWorkflow && !isZipWorkflow);
   const visibleSubjects = (base: FeishuBaseCatalog) => base.subjects.filter((subject) => subject.displayEnabled);
   const hiddenSubjects = (base: FeishuBaseCatalog) => base.subjects.filter((subject) => !subject.displayEnabled);
@@ -1542,7 +1545,11 @@ export function FeishuWorkflowPanel({
         } : {}),
         ...(subjectForm.stages ? { delivery: subjectForm.delivery } : {}),
         // Only document_edit_zip packages carry options; a profile for any other package omits them.
-        ...(isEditWorkflow && subjectForm.packageOptions ? { packageOptions: packageOptionsForSave(subjectForm.packageOptions) } : {}),
+        ...(isEditWorkflow && subjectForm.packageOptions ? {
+          packageOptions: strengthItemsSupported
+            ? packageOptionsForSave(subjectForm.packageOptions)
+            : (() => { const { strengthItems: _items, ...rest } = packageOptionsForSave(subjectForm.packageOptions); return rest; })(),
+        } : {}),
       };
       if (!profileMode) {
         const subject = await (onSaveDraft ? onSaveDraft(selected.subjectKey, patch) : saveFeishuWorkflowDraft(selected.subjectKey, patch));
@@ -2081,6 +2088,7 @@ export function FeishuWorkflowPanel({
           value={subjectForm.packageOptions}
           disabled={busy || (!selectedPackage && !onSaveDraft && !onEnable)}
           fields={triggerFields}
+          strengthItemsSupported={strengthItemsSupported}
           onChange={(packageOptions) => setSubjectForm({ ...subjectForm, packageOptions })}
         />}
         {!phased && <fieldset className="feishu-config-card" disabled={busy || (!selectedPackage && !onSaveDraft && !onEnable)}>

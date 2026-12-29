@@ -69,13 +69,15 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
 学科配置字段 `packageOptions`：
 
 ```json
-{ "selfEdit": true, "defaultSfx": true, "bgm": false, "preset": "civics-medium", "strength": "中剪" }
+{ "selfEdit": true, "defaultSfx": true, "bgm": false, "preset": "civics-medium", "strength": "中剪",
+  "strengthItems": { "pauseCompress": true, "pauseHold": true, "disfluency": true, "noise": true, "safeFillers": true, "suggestions": false } }
 ```
 
 素材清单 `source-manifest.json` 顶层字段 `package_options`：
 
 ```json
-{ "self_edit": true, "default_sfx": true, "bgm": false, "preset": "civics-medium", "strength": "中剪" }
+{ "self_edit": true, "default_sfx": true, "bgm": false, "preset": "civics-medium", "strength": "中剪",
+  "strength_items": { "pauseCompress": true, "pauseHold": true, "disfluency": true, "noise": true, "safeFillers": true, "suggestions": false } }
 ```
 
 | 字段 | 页面名称 | 开（`true`） | 关（`false`） |
@@ -105,6 +107,16 @@ autoedit 卡片还有“中转站”：从“本机设置 → AI 接口”已保
   否则报 `PACKAGE_OPTIONS_REQUIRED`，学科不变、也不会同步给 Bridge。值不合法报 `INVALID_FIELD`。
 - `strength` 不属于必须填写的那四项：学科没设时素材清单写 `中剪`，而学科快照里不写这个键，
   旧配置保存后保持原样；设了就必须是三个取值之一，否则 `INVALID_FIELD`。
+- `strengthItems`（剪辑强度分项，素材清单 `package_options.strength_items`，2026-12-28 起）是六个开关，
+  键固定为 `pauseCompress`（压缩过长停顿）、`pauseHold`（自动补停顿）、`disfluency`（口吃与重录）、
+  `noise`（杂音）、`safeFillers`（犹豫音：呃/嗯/卡顿的“这个”）、`suggestions`（语气词、空话、复述、整段多余），
+  值都必须是布尔值，否则 `INVALID_FIELD`（缺键或多键同报）。三档强度就是它们的默认值：
+  轻剪 = 只不直接剪 `safeFillers`、`suggestions`；中剪 = `safeFillers` 剪、`suggestions` 只建议；精剪 = 六项全剪。
+  页面选一个档次会自动填好六个开关，之后可逐项改；`strength` 仍照常保存和发送，只用于展示档位和不带分项的旧配置。
+  只有包在 `interface.inputs` 声明 `"edit_strength_items"` 时才会出现六个开关并写入素材清单并计入哈希；
+  未声明时保存、导入、启用遇到与档位默认值不同的分项报 `STRENGTH_ITEMS_UNSUPPORTED`（仅由档位换算来的
+  默认分项会被丢弃、只留 `strength`）。旧配置只存了 `strength` 的：保存/启用时（包声明支持）按上表直接换算成
+  六个开关；运行时收到没有 `strength_items` 的旧快照，剪辑包按 `strength` 取同样的默认值。
 - `packageOptions` 和其他配置一样：保存会产生新的包配置修订，启用会产生新的学科配置版本并冻结在该版本快照里；
   学科共享导出/导入、整体配置导出/导入都会带上它（它不是本机路径，不会被清空）。
 - 运行时取任务冻结的学科版本：模板是 `document_edit_zip` 才写 `package_options`，四项不全时在准备输入阶段

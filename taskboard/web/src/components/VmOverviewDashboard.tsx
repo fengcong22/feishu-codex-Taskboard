@@ -3,15 +3,23 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "./VmOverviewDashboard.css";
 import { getVmOverview } from "../api";
 import { BridgeOpsPanel } from "./BridgeOpsPanel";
+import { DeleteIcon } from "./SemanticIcons";
 import { useTaskboardI18n } from "../i18n";
 import type { LinkHealth, Task, VmOverview, VmOverviewTask } from "../types";
 
 type Props = {
-  projectId: string | null;
+  /** One project, or every subject that runs the same package for a shared dashboard. */
+  projectId: string | null | string[];
   tasks: Task[];
   onOpenTask: (task: Task) => void;
+  /** Subject key to display name, so aggregated rows show which subject they come from. */
+  subjectLabels?: Record<string, string>;
+  /** Ask to permanently delete a stuck task (the app confirms, then archives and deletes). */
+  onDeleteTask?: (task: Task) => void;
   /** Show only link health, for projects whose tasks the VM pipeline does not cover. */
   healthOnly?: boolean;
+  /** Changes when the caller deleted or archived a task, to re-read without clearing the panel. */
+  refreshKey?: number;
 };
 
 const REFRESH_MS = 15_000;
@@ -40,6 +48,26 @@ const REASONS: Record<string, [string, string]> = {
   VM_ARCHIVE_DEAD_LETTER: ["成片归档失败", "Final archive failed"],
   VM_PMO_STATE_INVALID: ["运行状态记录损坏", "Run state is unreadable"],
   VM_AUTH_REQUIRED: ["VM 登录失效，需重新连接", "VM sign-in required"],
+  VM_PMO_CONFIG_CHANGED: ["学科配置已变化，与登记时冻结的配置不一致", "Subject configuration changed"],
+  VM_PMO_PACKAGE_CHANGED: ["剪辑包身份或版本已变化", "Editing package changed"],
+  VM_RECORD_STATUS_CHANGED: ["飞书记录状态已变化", "Feishu record status changed"],
+  VM_PMO_QA_FAILED: ["成片质检未通过", "Final QA failed"],
+  VM_PMO_QA_BLOCKED: ["成片质检未能运行", "Final QA could not run"],
+  QA_REPORT_INVALID: ["质检回执无法读取", "QA report is unreadable"],
+  QA_REVIEW_REQUIRED: ["成片有画面项等待 AI 看图复核", "QA review is required"],
+  QA_REVIEW_TIMEOUT: ["AI 看图复核超时", "QA review timed out"],
+  QA_REVIEW_MISSING: ["AI 看图复核未写出结论", "QA review produced no result"],
+  QA_REVIEW_FAILED: ["AI 看图复核会话失败", "QA review session failed"],
+  QA_REVIEW_INVALID: ["剪辑包拒绝了 AI 复核结论", "QA review was rejected"],
+  VM_PMO_QA_REVIEW_DEFECT: ["AI 看图复核发现画面问题", "QA review found a visual defect"],
+  VM_PMO_TASK_NOT_ELIGIBLE: ["任务不满足 VM 流程条件", "Task is not eligible for the VM flow"],
+  VM_PMO_PACKAGE_BLOCKED: ["剪辑包拒绝继续流程", "Editing package blocked the flow"],
+  VM_PMO_RUN_TIMEOUT: ["运行超时", "Run timed out"],
+  PLAN_BLOCKED: ["规划已阻断", "Planning was blocked"],
+  EXECUTION_FAILED: ["执行器运行失败", "Execution failed"],
+  VM_ARCHIVE_RETRIES_EXHAUSTED: ["成片归档重试已用尽", "Archive retries exhausted"],
+  VM_ARCHIVE_DIRECTORY_INVALID: ["成片归档目录无效", "Archive directory is invalid"],
+  VM_ARCHIVE_SOURCE_UNAVAILABLE: ["成片归档源文件不可用", "Archive source is unavailable"],
 };
 
 const COLUMNS: Array<[VmOverviewTask["column"], string, string]> = [
@@ -172,27 +200,39 @@ function automationRow(health: LinkHealth, text: (zh: string, en: string) => str
   };
 }
 
-export function VmOverviewDashboard({ projectId, tasks, onOpenTask, healthOnly = false }: Props) {
+export function VmOverviewDashboard({
+  projectId,
+  tasks,
+  onOpenTask,
+  subjectLabels,
+  onDeleteTask,
+  healthOnly = false,
+  refreshKey = 0,
+}: Props) {
   const { text } = useTaskboardI18n();
   const [overview, setOverview] = useState<VmOverview | null>(null);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
+  const scope = useMemo(() => (
+    Array.isArray(projectId) ? [...projectId] : projectId
+  ), [projectId]);
+  const scopeKey = Array.isArray(scope) ? scope.join(",") : scope ?? "";
   const loadedProject = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
-    // A Bridge action asks for a fresh read; only a project switch clears the view.
-    if (loadedProject.current !== projectId) {
-      loadedProject.current = projectId;
+    // A Bridge action asks for a fresh read; only a project scope switch clears the view.
+    if (loadedProject.current !== scopeKey) {
+      loadedProject.current = scopeKey;
       setOverview(null);
       setError(false);
     }
 
     async function load() {
       try {
-        const next = await getVmOverview(projectId, controller.signal);
+        const next = await getVmOverview(scope, controller.signal);
         if (disposed) return;
         setOverview(next);
         setError(false);
@@ -209,13 +249,18 @@ export function VmOverviewDashboard({ projectId, tasks, onOpenTask, healthOnly =
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [projectId, reload]);
+  }, [scope, scopeKey, reload, refreshKey]);
 
   const taskById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
 
   function open(taskId: string) {
     const task = taskById.get(taskId);
     if (task) onOpenTask(task);
+  }
+
+  function subjectName(item: VmOverviewTask) {
+    const label = subjectLabels?.[item.subjectKey]?.trim();
+    return label || null;
   }
 
   if (healthOnly && overview === null) return null;
@@ -302,27 +347,46 @@ export function VmOverviewDashboard({ projectId, tasks, onOpenTask, healthOnly =
           <b>{overview.attention.length}</b>
         </header>
         <div className="vm-overview-rows">
-          {overview.attention.length ? overview.attention.map(item => (
-            <button
-              type="button"
-              className="vm-attention-row"
-              onClick={() => open(item.taskId)}
-              key={item.taskId}
-              title={item.errorCode ?? undefined}
-            >
-              <span className="vm-attention-copy">
-                <strong>{item.title}</strong>
-                <small>{reasonLabel(item.reasonCode ?? item.errorCode ?? "", text)}</small>
-              </span>
-              <span className="vm-attention-meta">
-                {item.reviewRound > 0 && (
-                  <em>{text(`第 ${item.reviewRound} 轮`, `Round ${item.reviewRound}`)}</em>
+          {overview.attention.length ? overview.attention.map(item => {
+            const subject = subjectName(item);
+            const task = taskById.get(item.taskId);
+            return (
+              <div className="vm-attention-row" key={item.taskId}>
+                <button
+                  type="button"
+                  className="vm-row-open"
+                  onClick={() => open(item.taskId)}
+                  title={item.errorCode ?? undefined}
+                >
+                  <span className="vm-attention-copy">
+                    <strong>{item.title}</strong>
+                    <small>
+                      {subject ? `${subject} · ` : ""}
+                      {reasonLabel(item.reasonCode ?? item.errorCode ?? "", text)}
+                    </small>
+                  </span>
+                </button>
+                <span className="vm-attention-meta">
+                  {item.reviewRound > 0 && (
+                    <em>{text(`第 ${item.reviewRound} 轮`, `Round ${item.reviewRound}`)}</em>
+                  )}
+                  {item.materialSource === "manual" && <em>{text("人工素材", "Manual source")}</em>}
+                  <time>{duration(item.stuckMs ?? null, text)}</time>
+                </span>
+                {onDeleteTask && task && (
+                  <button
+                    type="button"
+                    className="vm-row-delete"
+                    aria-label={text(`永久删除 ${item.title}`, `Delete ${item.title} permanently`)}
+                    title={text("永久删除这条卡住的任务", "Permanently delete this stuck task")}
+                    onClick={() => onDeleteTask(task)}
+                  >
+                    <DeleteIcon color="currentColor" size={14} />
+                  </button>
                 )}
-                {item.materialSource === "manual" && <em>{text("人工素材", "Manual source")}</em>}
-                <time>{duration(item.stuckMs ?? null, text)}</time>
-              </span>
-            </button>
-          )) : (
+              </div>
+            );
+          }) : (
             <div className="vm-overview-empty">
               {text("流水线运行正常，没有卡住的任务。", "Nothing is stuck; the pipeline is clear.")}
             </div>

@@ -4,6 +4,8 @@ import {
   packageBoardChoices,
   projectVmPackageBoard,
   scopedPackageTasks,
+  VM_PACKAGE_COLUMN_META,
+  VM_PACKAGE_COLUMNS,
 } from "../web/src/packageWorkflowBoard.mjs";
 
 const scope = { subjectKey: "base:table", packageAlias: "slicing" };
@@ -222,6 +224,20 @@ test("two review rounds advance one record card and preserve clickable history",
     "task-2",
   ]);
   assert.equal(result.groups.awaiting_feishu_review[0].roundCount, 3);
+});
+
+test("every VM board column has header presentation metadata", () => {
+  assert.deepEqual(
+    Object.keys(VM_PACKAGE_COLUMN_META).sort(),
+    VM_PACKAGE_COLUMNS.map((column) => column.id).sort(),
+  );
+  for (const column of VM_PACKAGE_COLUMNS) {
+    const meta = VM_PACKAGE_COLUMN_META[column.id];
+    assert.ok(meta.icon, column.id);
+    assert.ok(meta.tone, column.id);
+    assert.ok(meta.zhDescription, column.id);
+    assert.ok(meta.enDescription, column.id);
+  }
 });
 
 test("stale package response cannot populate the current board", () => {

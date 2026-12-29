@@ -53,22 +53,32 @@ function column(state, approvalStatus, writeback, archive, waitingForSlot, taskS
  * media, calls the network, or enables configuration. The scheduler snapshot is
  * in-memory and side-effect free (AGENTS.md: board reads cause no execution).
  */
-export function readVmOverview({ database, scheduler = null, projectId = null, now = Date.now() } = {}) {
+export function readVmOverview({ database, scheduler = null, projectId = null, projectIds = null, now = Date.now() } = {}) {
   if (!database?.database) throw new TypeError("database is required");
-  if (projectId !== null && (typeof projectId !== "string" || !PROJECT_ID.test(projectId))) {
-    throw new ApiError(400, "VM_OVERVIEW_SCOPE_INVALID", "VM_OVERVIEW_SCOPE_INVALID");
+  const invalid = () => new ApiError(400, "VM_OVERVIEW_SCOPE_INVALID", "VM_OVERVIEW_SCOPE_INVALID");
+  if (projectId !== null && projectIds !== null) throw invalid();
+  if (projectId !== null && (typeof projectId !== "string" || !PROJECT_ID.test(projectId))) throw invalid();
+  let scope = projectId === null ? null : [projectId];
+  if (projectIds !== null) {
+    if (!Array.isArray(projectIds) || projectIds.length === 0 || projectIds.length > 256
+      || projectIds.some(value => typeof value !== "string" || !PROJECT_ID.test(value))
+      || new Set(projectIds).size !== projectIds.length) throw invalid();
+    scope = [...projectIds];
   }
   const db = database.database;
   const exists = name => Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name));
   const since7 = now - 7 * DAY;
 
+  // Scope is either every project (null) or an explicit set: a single project
+  // for a subject board, or every subject running the same package for the
+  // aggregated dashboard. Only SELECTs; nothing here starts or widens work.
   const originRows = db.prepare(`SELECT origins.task_id AS task_id, tasks.project_id AS project_id,
       tasks.status AS task_status, tasks.title AS title, tasks.archived_at AS archived_at,
       tasks.created_at AS task_created_at
     FROM feishu_task_origins AS origins
     JOIN tasks ON tasks.id = origins.task_id
-    ${projectId === null ? "" : "WHERE tasks.project_id = ?"}
-    ORDER BY origins.created_at, origins.rowid`).all(...(projectId === null ? [] : [projectId]));
+    ${scope === null ? "" : `WHERE tasks.project_id IN (${scope.map(() => "?").join(",")})`}
+    ORDER BY origins.created_at, origins.rowid`).all(...(scope ?? []));
 
   // Only a persisted origin plus a frozen package snapshot proves the Bridge
   // path; simulation events and description markers are never pipeline evidence.
@@ -170,7 +180,8 @@ export function readVmOverview({ database, scheduler = null, projectId = null, n
   }).map(task => ({ ...task, reasonCode: reasonFor(task) }));
 
   return {
-    projectId,
+    projectId: scope !== null && scope.length === 1 ? scope[0] : null,
+    projectIds: scope,
     generatedAt: new Date(now).toISOString(),
     slot: readSlot(scheduler),
     ...aggregate(tasks, { now, since7 }),

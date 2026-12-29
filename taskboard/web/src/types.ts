@@ -465,6 +465,11 @@ export type FeishuPackagePreset = "politics-fine" | "civics-medium" | "english-d
 /** Edit intensity shared with auto-cut-autoedit (`package_options.strength`); do not rename. */
 export type FeishuPackageStrength = "轻剪" | "中剪" | "精剪";
 
+/** The six switchable parts of edit intensity (`package_options.strength_items`). */
+export type FeishuPackageStrengthItemKey =
+  | "pauseCompress" | "pauseHold" | "disfluency" | "noise" | "safeFillers" | "suggestions";
+export type FeishuPackageStrengthItems = Record<FeishuPackageStrengthItemKey, boolean | null>;
+
 /** document_edit_zip options. Null while drafting; all four must be set to enable. */
 export interface FeishuPackageOptions {
   selfEdit: boolean | null;
@@ -473,6 +478,8 @@ export interface FeishuPackageOptions {
   preset: FeishuPackagePreset | null;
   /** 剪辑强度；未设置时按中剪。 */
   strength?: FeishuPackageStrength | null;
+  /** 剪辑强度分项；仅在包声明 edit_strength_items 时使用。 */
+  strengthItems?: FeishuPackageStrengthItems | null;
   /** Optional: the screen + camera mode; the two settings below only apply while it is on. */
   screenCamera?: boolean | null;
   /** The record field whose value names a lesson's material folder. */
@@ -1439,6 +1446,8 @@ export interface VmOverviewDurations {
 
 export interface VmOverview {
   projectId: string | null;
+  /** The explicit project scope when the dashboard aggregates several subjects. */
+  projectIds?: string[] | null;
   generatedAt: string;
   slot: {
     activeCount: number | null;

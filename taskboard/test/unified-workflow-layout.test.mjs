@@ -119,6 +119,25 @@ test("layout normalization keeps valid settings and only active stages", () => {
   });
 });
 
+test("layout normalization accepts VM board stages for active VM views", () => {
+  assert.deepEqual(normalizeUnifiedWorkflowLayout({
+    columnWidthPreset: "narrow",
+    cardDensity: "compact",
+    columnScrollTop: {
+      materials: 40,
+      awaiting_feishu_review: 12,
+      todo: 99,
+      hidden: 7,
+    },
+  }, ["materials", "awaiting_feishu_review"]), {
+    columnWidthPreset: "narrow",
+    cardDensity: "compact",
+    boardScrollLeft: 0,
+    columnScrollTop: { materials: 40, awaiting_feishu_review: 12 },
+    zipExpansion: {},
+  });
+});
+
 test("normalization returns safe defaults for malformed input and positions", () => {
   assert.deepEqual(normalizeUnifiedWorkflowLayout({
     cardDensity: "dense",
